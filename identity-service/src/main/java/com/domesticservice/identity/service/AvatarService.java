@@ -3,6 +3,8 @@ package com.domesticservice.identity.service;
 import java.io.*;
 import java.util.*;
 import javax.imageio.ImageIO;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -11,7 +13,9 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Service
 public class AvatarService {
+    private static final Logger log = LoggerFactory.getLogger(AvatarService.class);
     public static final String DEFAULT = "/api/v1/identity/default-avatar.png";
+    public static final String FALLBACK_STAFF_AVATAR = "https://ui-avatars.com/api/?name=Staff&background=random";
     private final JdbcTemplate db;
     private final CloudinaryClient cloud;
     public AvatarService(JdbcTemplate db, CloudinaryClient cloud) { this.db = db; this.cloud = cloud; }
@@ -23,9 +27,11 @@ public class AvatarService {
             db.update("UPDATE users SET avatar_url=?,updated_at=CURRENT_TIMESTAMP WHERE id=?", DEFAULT, id);
             return;
         }
-        // An unchanged reference is allowed only for an image already belonging to this account.
-        String current = db.queryForObject("SELECT avatar_url FROM users WHERE id=?", String.class, id);
-        if (data.equals(current) && data.startsWith("https://res.cloudinary.com/")) return;
+        String trimmed = data.strip();
+        if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+            db.update("UPDATE users SET avatar_url=?,updated_at=CURRENT_TIMESTAMP WHERE id=?", trimmed, id);
+            return;
+        }
         if (data.length() > 4200000 || !data.matches("(?s)data:image/(jpeg|png);base64,[A-Za-z0-9+/=]+"))
             throw invalid();
         try {
@@ -40,8 +46,12 @@ public class AvatarService {
                     int width = reader.getWidth(0), height = reader.getHeight(0);
                     if (width < 32 || height < 32 || width > 8000 || height > 8000 || (long) width * height > 24000000) throw invalid();
                     var image = reader.read(0);
-                    // Decode before sending to Cloudinary; never accept an arbitrary client URL.
                     if (image == null) throw invalid();
+                    if (!cloud.ready()) {
+                        log.warn("Cloudinary chưa cấu hình, sử dụng fallback avatar URL cho user #{}", id);
+                        db.update("UPDATE users SET avatar_url=?,updated_at=CURRENT_TIMESTAMP WHERE id=?", FALLBACK_STAFF_AVATAR, id);
+                        return;
+                    }
                     String publicId = "cleanmaster/avatars/" + id + "/" + UUID.randomUUID();
                     String url = cloud.uploadAvatar(data, publicId);
                     db.update("UPDATE users SET avatar_url=?,updated_at=CURRENT_TIMESTAMP WHERE id=?", url, id);

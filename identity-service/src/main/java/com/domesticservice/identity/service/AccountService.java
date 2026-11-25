@@ -30,6 +30,7 @@ public class AccountService {
     private final ObjectMapper json;
 
     private final RegistrationVerificationService verification;
+    private final EmailNotificationService emailNotification;
 
     private final BCryptPasswordEncoder passwords = new BCryptPasswordEncoder(12);
 
@@ -40,10 +41,16 @@ public class AccountService {
     private static final List<String> DOCUMENTS = List.of("Bản sao CCCD", "Hộ khẩu / KT3", "Giấy khám sức khỏe");
 
     public AccountService(AccountSqlRepository repository, ObjectMapper json, RegistrationVerificationService verification, AvatarService avatars) {
+        this(repository, json, verification, avatars, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public AccountService(AccountSqlRepository repository, ObjectMapper json, RegistrationVerificationService verification, AvatarService avatars, EmailNotificationService emailNotification) {
         this.avatars = avatars;
         this.repository = repository;
         this.json = json;
         this.verification = verification;
+        this.emailNotification = emailNotification;
     }
 
     public Challenge sendRegistrationCode(EmailStart request) {
@@ -285,6 +292,23 @@ public class AccountService {
         if (normalized.get("note") == null) {
             normalized.put("note", "Đăng ký ứng tuyển trực tuyến qua website");
         }
+        String rawPhone = Objects.toString(normalized.get("phone"), "").strip();
+        String phone = rawPhone.isEmpty() ? "" : normalizePhone(rawPhone);
+        String cccd = Objects.toString(normalized.get("cccd"), "").strip();
+        boolean existsInCandidates = repository.candidatesFindStaffCandidates().stream().anyMatch(c -> {
+            String existingPhone = normalizePhone(Objects.toString(c.get("phone"), "").replaceAll("\\s+", ""));
+            String existingCccd = Objects.toString(c.get("cccd"), "").replaceAll("\\s+", "");
+            return (!phone.isEmpty() && phone.equals(existingPhone)) || (!cccd.isEmpty() && cccd.equals(existingCccd));
+        });
+        boolean existsInStaffOrUsers = (!phone.isEmpty() && !repository.loginFindUsers("", phone, "").isEmpty())
+                || repository.staffFindUsers().stream().anyMatch(s -> {
+                    String existingPhone = normalizePhone(Objects.toString(s.get("phone"), "").replaceAll("\\s+", ""));
+                    String existingCccd = Objects.toString(s.get("identityCard"), "").replaceAll("\\s+", "");
+                    return (!phone.isEmpty() && phone.equals(existingPhone)) || (!cccd.isEmpty() && cccd.equals(existingCccd));
+                });
+        if (existsInCandidates || existsInStaffOrUsers) {
+            throw error(HttpStatus.BAD_REQUEST, "Số điện thoại hoặc CCCD này đã được đăng ký trên hệ thống.");
+        }
         return newCandidate(normalized);
     }
 
@@ -446,6 +470,9 @@ public class AccountService {
         data.put("subStatus", "Đã chuyển thành nhân viên chính thức");
         saveCandidate(id, data);
         repository.provisionUpdateStaffCandidates(staffId, id);
+        if (emailNotification != null) {
+            emailNotification.sendStaffCredentials((String) data.get("email"), request.password(), (String) data.get("fullName"));
+        }
         return data;
     }
 
