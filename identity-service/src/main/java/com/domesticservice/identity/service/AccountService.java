@@ -366,7 +366,7 @@ public class AccountService {
             String existingCccd = Objects.toString(c.get("cccd"), "").replaceAll("\\s+", "");
             return (!phone.isEmpty() && phone.equals(existingPhone)) || (!cccd.isEmpty() && cccd.equals(existingCccd));
         });
-        boolean existsInStaffOrUsers = (!phone.isEmpty() && !repository.loginFindUsers("", phone, "").isEmpty())
+        boolean existsInStaffOrUsers = (!phone.isEmpty() && !repository.loginFindUsers("", phone).isEmpty())
                 || repository.staffFindUsers().stream().anyMatch(s -> {
                     String existingPhone = normalizePhone(Objects.toString(s.get("phone"), "").replaceAll("\\s+", ""));
                     String existingCccd = Objects.toString(s.get("identityCard"), "").replaceAll("\\s+", "");
