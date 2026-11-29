@@ -358,23 +358,6 @@ public class AccountService {
         if (normalized.get("note") == null) {
             normalized.put("note", "Đăng ký ứng tuyển trực tuyến qua website");
         }
-        String rawPhone = Objects.toString(normalized.get("phone"), "").strip();
-        String phone = rawPhone.isEmpty() ? "" : normalizePhone(rawPhone);
-        String cccd = Objects.toString(normalized.get("cccd"), "").strip();
-        boolean existsInCandidates = repository.candidatesFindStaffCandidates().stream().anyMatch(c -> {
-            String existingPhone = normalizePhone(Objects.toString(c.get("phone"), "").replaceAll("\\s+", ""));
-            String existingCccd = Objects.toString(c.get("cccd"), "").replaceAll("\\s+", "");
-            return (!phone.isEmpty() && phone.equals(existingPhone)) || (!cccd.isEmpty() && cccd.equals(existingCccd));
-        });
-        boolean existsInStaffOrUsers = (!phone.isEmpty() && !repository.loginFindUsers("", phone, "").isEmpty())
-                || repository.staffFindUsers().stream().anyMatch(s -> {
-                    String existingPhone = normalizePhone(Objects.toString(s.get("phone"), "").replaceAll("\\s+", ""));
-                    String existingCccd = Objects.toString(s.get("identityCard"), "").replaceAll("\\s+", "");
-                    return (!phone.isEmpty() && phone.equals(existingPhone)) || (!cccd.isEmpty() && cccd.equals(existingCccd));
-                });
-        if (existsInCandidates || existsInStaffOrUsers) {
-            throw error(HttpStatus.BAD_REQUEST, "Số điện thoại hoặc CCCD này đã được đăng ký trên hệ thống.");
-        }
         return newCandidate(normalized);
     }
 
