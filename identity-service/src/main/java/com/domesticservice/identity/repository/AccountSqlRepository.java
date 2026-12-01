@@ -118,7 +118,7 @@ public class AccountSqlRepository {
         return db.queryForObject("""
             SELECT u.avatar_url,u.created_at,c.gender customer_gender,c.date_of_birth customer_dob,
                    c.total_bookings,c.reward_points,s.gender staff_gender,s.date_of_birth staff_dob,s.birth_year,
-                   s.identity_number,s.profile_description,s.experience_years,s.average_rating,s.approved_at,
+                   s.identity_number,s.profile_description,s.experience_years,s.average_rating,s.initial_rating,s.approved_at,
                    s.total_reviews,s.completion_rate,s.satisfaction_rate,s.status staff_status,s.is_online,
                    (SELECT count(*) FROM addresses a WHERE a.customer_id=u.id) address_count,
                    (SELECT concat_ws(', ',a.detail_address,a.ward,a.district,a.province) FROM addresses a WHERE a.customer_id=u.id AND a.is_default=true) default_address
@@ -143,7 +143,8 @@ public class AccountSqlRepository {
             result.put("identityCard", rs.getString("identity_number"));
             result.put("bio", rs.getString("profile_description"));
             result.put("experienceYears", rs.getBigDecimal("experience_years"));
-            result.put("rating", rs.getInt("total_reviews") == 0 ? java.math.BigDecimal.valueOf(5) : rs.getBigDecimal("average_rating"));
+            result.put("rating", rs.getInt("total_reviews") == 0 ? initialRatingOrDefault(rs) : rs.getBigDecimal("average_rating"));
+            result.put("initialRating", rs.getBigDecimal("initial_rating"));
             result.put("reviewCount", rs.getInt("total_reviews"));
             result.put("completionRate", rs.getBigDecimal("completion_rate"));
             result.put("satisfactionRate", rs.getBigDecimal("satisfaction_rate"));
@@ -168,7 +169,7 @@ public class AccountSqlRepository {
     }
 
     public List<Map<String, Object>> publicStaffFindUsers(Object... args) {
-        return db.query("SELECT u.id,u.full_name,u.avatar_url,u.created_at,s.gender,s.date_of_birth,s.birth_year,s.experience_years,s.average_rating,s.total_reviews,s.profile_description,s.status,s.is_online,s.approved_at FROM users u JOIN staffs s ON s.id=u.id WHERE u.status='ACTIVE' AND s.approved_at IS NOT NULL ORDER BY u.id", (rs, n) -> {
+        return db.query("SELECT u.id,u.full_name,u.avatar_url,u.created_at,s.gender,s.date_of_birth,s.birth_year,s.experience_years,s.average_rating,s.initial_rating,s.total_reviews,s.profile_description,s.status,s.is_online,s.approved_at FROM users u JOIN staffs s ON s.id=u.id WHERE u.status='ACTIVE' AND s.approved_at IS NOT NULL ORDER BY u.id", (rs, n) -> {
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("id", rs.getLong("id"));
             item.put("fullName", rs.getString("full_name"));
@@ -179,7 +180,8 @@ public class AccountSqlRepository {
             item.put("dateOfBirth", date == null ? null : date.toLocalDate().toString());
             item.put("birthYear", rs.getObject("birth_year"));
             item.put("experienceYears", rs.getBigDecimal("experience_years"));
-            item.put("rating", rs.getInt("total_reviews") == 0 ? java.math.BigDecimal.valueOf(5) : rs.getBigDecimal("average_rating"));
+            item.put("rating", rs.getInt("total_reviews") == 0 ? initialRatingOrDefault(rs) : rs.getBigDecimal("average_rating"));
+            item.put("initialRating", rs.getBigDecimal("initial_rating"));
             item.put("reviewCount", rs.getInt("total_reviews"));
             item.put("bio", rs.getString("profile_description"));
             item.put("status", rs.getString("status"));
@@ -259,7 +261,7 @@ public class AccountSqlRepository {
     }
 
     public List<Map<String, Object>> staffFindUsers(Object... args) {
-        return db.query("SELECT u.*,s.identity_number,s.average_rating,s.total_reviews,s.account_rank,s.date_of_birth,s.birth_year,s.gender,s.experience_years,s.profile_description FROM users u JOIN staffs s ON s.id=u.id ORDER BY u.id DESC", (rs, n) -> {
+        return db.query("SELECT u.*,s.identity_number,s.average_rating,s.initial_rating,s.total_reviews,s.account_rank,s.date_of_birth,s.birth_year,s.gender,s.experience_years,s.profile_description FROM users u JOIN staffs s ON s.id=u.id ORDER BY u.id DESC", (rs, n) -> {
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("id", rs.getLong("id"));
             item.put("fullName", rs.getString("full_name"));
@@ -270,6 +272,7 @@ public class AccountSqlRepository {
             item.put("rank", rs.getString("account_rank"));
             item.put("joinDate", rs.getTimestamp("created_at").toInstant().toString());
             item.put("averageRating", rs.getInt("total_reviews") == 0 ? java.math.BigDecimal.valueOf(5) : rs.getBigDecimal("average_rating"));
+            item.put("initialRating", rs.getInt("total_reviews") == 0 ? rs.getBigDecimal("initial_rating") : null);
             item.put("dateOfBirth", rs.getDate("date_of_birth") == null ? null : rs.getDate("date_of_birth").toString());
             item.put("birthYear", rs.getObject("birth_year"));
             item.put("gender", rs.getString("gender"));
@@ -279,6 +282,11 @@ public class AccountSqlRepository {
             item.put("email", rs.getString("email"));
             return item;
         }, args);
+    }
+
+    private static java.math.BigDecimal initialRatingOrDefault(java.sql.ResultSet row) throws java.sql.SQLException {
+        var initial = row.getBigDecimal("initial_rating");
+        return initial == null ? java.math.BigDecimal.valueOf(5) : initial;
     }
 
     public int updateStaffUpdateUsers(Object... args) {

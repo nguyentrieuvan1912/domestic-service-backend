@@ -20,6 +20,7 @@ public class BookingWorkflowService {
     private final BookingWorkflowSqlRepository repository;
 
     private final ObjectMapper json;
+    @org.springframework.beans.factory.annotation.Autowired private ComplaintMediaService complaintMedia;
     private BookingFinanceBridge finance;
     @org.springframework.beans.factory.annotation.Autowired(required=false) private ForgottenJobService discipline;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
@@ -210,13 +211,29 @@ public class BookingWorkflowService {
         var user = ops.actor(token, "STAFF");
         long staff = ServiceHttpClient.userId(user);
         var profile = ops.identityClient().get("/api/v1/identity/auth/profile", token);
-        var candidates = repository.matchingExistsBookings(staff, staff);
-        // Mode B is a private, eligible job feed. Invitations remain visible with their reason.
-        var items = candidates.stream().map(b -> matchItem(staff, b, profile))
-            .filter(item -> "A".equals(((Map<?, ?>) item.get("opportunity")).get("mode"))
-                || Boolean.TRUE.equals(((Map<?, ?>) item.get("eligibility")).get("allowed")))
-            .toList();
+        List<Map<String, Object>> items = new ArrayList<>();
+        List<Map<String, Object>> openJobs = new ArrayList<>();
+        for (var booking : repository.matchingExistsBookings(staff, staff)) {
+            var item = matchItem(staff, booking, profile);
+            if ("MODE_A".equals(booking.get("booking_mode"))) {
+                items.add(item);
+            } else if (Boolean.TRUE.equals(((Map<?, ?>) item.get("eligibility")).get("allowed"))) {
+                openJobs.add(item);
+            }
+        }
+        // The repository supplies start time and booking ID order for equal estimated income.
+        openJobs.sort(Comparator.<Map<String, Object>>comparingLong(item ->
+            ((Number) ((Map<?, ?>) item.get("opportunity")).get("netIncome")).longValue()).reversed());
+        items.addAll(openJobs);
         return Map.of("items", items, "checkedAt", Instant.now().toString(), "revision", 0);
+    }
+
+    static Number effectiveRating(Map<String, Object> stats, Map<String, Object> profile, int fallback) {
+        if (((Number) stats.get("reviews")).longValue() > 0)
+            return (Number) stats.get("rating");
+        if (profile.get("initialRating") instanceof Number initial)
+            return initial;
+        return fallback;
     }
 
     @SuppressWarnings("unchecked")
@@ -322,7 +339,9 @@ public class BookingWorkflowService {
         for (String field : List.of("id", "fullName", "avatar", "rating", "reviewCount", "experienceYears", "isVerified")) if (profile.get(field) != null)
             snapshot.put(field, profile.get(field));
         var score = repository.claimCountReviews(staff);
-        snapshot.put("rating", score.get("rating"));
+        snapshot.put("rating", effectiveRating(score, profile, 5));
+        if (profile.get("initialRating") != null)
+            snapshot.put("initialRating", profile.get("initialRating"));
         snapshot.put("reviewCount", score.get("reviews"));
         repository.claimUpdateBookingAssignments3(json.writeValueAsString(snapshot), id, staff);
         repository.claimInsertStaffReservations(staff, id, b.get("starts_at"), Timestamp.from(((Timestamp) b.get("ends_at")).toInstant().plusSeconds(3600)));
@@ -468,7 +487,12 @@ public class BookingWorkflowService {
     }
 
     public List<Map<String,Object>> forgottenRemediations(String token){ops.actor(token,"ADMIN");return repository.forgottenRemediations();}
-    public List<Map<String,Object>> incidents(String token,long id){var user=ops.actor(token,"CUSTOMER","STAFF","ADMIN");detail(token,id);return repository.ownedIncidents(id,ServiceHttpClient.userId(user),"ADMIN".equals(user.get("role")));}
+    public List<Map<String,Object>> incidents(String token,long id){
+        var user=ops.actor(token,"CUSTOMER","STAFF","ADMIN");
+        owned(user,row(id,false));
+        return repository.ownedIncidents(id,ServiceHttpClient.userId(user),"ADMIN".equals(user.get("role")))
+            .stream().map(complaintMedia::present).toList();
+    }
 
     @Transactional
     public Map<String, Object> incident(String token, long id, Map<String, Object> body) {
@@ -476,9 +500,37 @@ public class BookingWorkflowService {
         var b = row(id, false);
         owned(user, b);
         long issue;
-        if("CUSTOMER".equals(user.get("role"))) issue=repository.customerComplaint(id,ServiceHttpClient.userId(user),text(body,"reason",2000,true),text(body,"requestKey",160,true),body.get("staffId"));
+        if("CUSTOMER".equals(user.get("role"))) issue=customerComplaint(id,ServiceHttpClient.userId(user),body,List.of());
         else issue = repository.incidentInsertBookingIncidents(id, user.get("id"), user.get("role"), text(body, "reason", 2000, true));
         return Map.of("id", issue, "status", "OPEN");
+    }
+
+    @Transactional
+    public Map<String, Object> complaintWithAttachments(String token, long id, Map<String, Object> body,
+                                                        List<org.springframework.web.multipart.MultipartFile> files) {
+        var user = ops.actor(token, "CUSTOMER");
+        owned(user, row(id, false));
+        return Map.of("id", customerComplaint(id, ServiceHttpClient.userId(user), body, files), "status", "OPEN");
+    }
+
+    private long customerComplaint(long id, long user, Map<String, Object> body,
+                                   List<org.springframework.web.multipart.MultipartFile> files) {
+        String reason = text(body, "reason", 2000, true);
+        String requestKey = text(body, "requestKey", 160, true);
+        var uploads = complaintMedia.prepare(files, id, user, requestKey);
+        repository.lockComplaint(user, requestKey);
+        Long staff = repository.complaintStaff(id, body.get("staffId"));
+        var previous = repository.findComplaint(user, requestKey);
+        if (!previous.isEmpty()) {
+            var record = previous.getFirst();
+            if (((Number) record.get("booking_id")).longValue() != id || !reason.equals(record.get("reason"))
+                || !Objects.equals(staff, record.get("reported_staff_id"))
+                || !complaintMedia.matches(uploads, complaintMedia.storedUrls(record.get("attachmentJson"))))
+                throw error(HttpStatus.CONFLICT, "Yêu cầu đã tồn tại với nội dung khác.");
+            return ((Number) record.get("id")).longValue();
+        }
+        String links = json.writeValueAsString(complaintMedia.upload(uploads));
+        return repository.insertComplaint(id, user, reason, requestKey, staff, links);
     }
 
     @Transactional

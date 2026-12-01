@@ -41,6 +41,7 @@ class AiTranscriptionServiceTest {
             assertEquals("Vệ sinh máy lạnh", service.transcribe(audio));
             assertTrue(request.get().contains("filename=\"recording.wav\""));
             assertTrue(request.get().contains("name=\"language\""));
+            assertTrue(request.get().contains("name=\"no_language_probabilities\""));
             assertTrue(request.get().contains("\r\n\r\nvi\r\n"));
             assertTrue(request.get().contains("\r\n\r\nverbose_json\r\n"));
             assertFalse(request.get().contains("untrusted-name"));
@@ -82,6 +83,7 @@ class AiTranscriptionServiceTest {
                 {"Đi chờ.", "Đi chợ."},
                 {"Tôi muốn đi chờ nhé.", "Tôi muốn đi chợ nhé."},
                 {"Đặt dịch vụ đi chờ hộ chiều nay.", "Đặt dịch vụ đi chợ hộ chiều nay."},
+                {"Răng hôm ni d ịch v ụ  chưa tới?", "Răng hôm ni dịch vụ chưa tới?"},
                 {"Tôi đi chờ bạn ở sảnh.", "Tôi đi chờ bạn ở sảnh."}
             }) {
                 transcript.set("""

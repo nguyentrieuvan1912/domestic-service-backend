@@ -103,6 +103,9 @@ services:
       LIVEKIT_URL: ${LIVEKIT_URL:-}
       LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-}
       LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-}
+      CLOUDINARY_CLOUD_NAME: ${CLOUDINARY_CLOUD_NAME:-}
+      CLOUDINARY_API_KEY: ${CLOUDINARY_API_KEY:-}
+      CLOUDINARY_API_SECRET: ${CLOUDINARY_API_SECRET:-}
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-dev-seed}
       SERVER_PORT: 8080
       DB_HOST: postgres
@@ -232,9 +235,9 @@ services:
         fi
         tr -d '\r' < /app/voice-ffmpeg.sh > /usr/local/bin/ffmpeg
         chmod 755 /usr/local/bin/ffmpeg
-        set -- --no-gpu
+        set -- --no-gpu --vad --vad-model "$$vad" --vad-min-silence-duration-ms 350 --vad-speech-pad-ms 180
         if [ "$${WHISPER_VOICE_DEVICE:-cpu}" = cuda ]; then set --; fi
-        exec /app/build/bin/whisper-server --model "/models/$$model" --host 0.0.0.0 --port 8080 --convert --tmp-dir /voice-tmp --language vi --duration 30000 --threads 8 --vad --vad-model "$$vad" --vad-min-silence-duration-ms 350 --vad-speech-pad-ms 120 --beam-size "$${WHISPER_VOICE_BEAM_SIZE:-1}" --no-fallback --suppress-nst "$$@"
+        exec /app/build/bin/whisper-server --model "/models/$$model" --host 0.0.0.0 --port 8080 --convert --tmp-dir /voice-tmp --language vi --duration 30000 --threads 8 --no-language-probabilities --beam-size "$${WHISPER_VOICE_BEAM_SIZE:-1}" --no-fallback --suppress-nst "$$@"
     volumes:
       - whisper-model:/models
       - ./docker/whisper-ffmpeg.sh:/app/voice-ffmpeg.sh:ro

@@ -19,8 +19,9 @@ import tools.jackson.databind.ObjectMapper;
 public class StaffDispatchService {
     private static final int BATCH_LIMIT = 20;
     private static final int HORIZON_DAYS = 7;
-    private static final String SCORE_VERSION = "1";
-    private static final Map<String, Integer> WEIGHTS = Map.of("skill", 35, "rating", 25, "reliability", 25, "workload", 15);
+    private static final String SCORE_VERSION = "3";
+    private static final Map<String, Integer> WEIGHTS = Map.of(
+        "skill", 30, "rating", 25, "experience", 15, "reliability", 20, "workload", 10);
     private final JdbcTemplate db;
     private final BookingOperationsService ops;
     private final BookingWorkflowService workflow;
@@ -72,7 +73,7 @@ public class StaffDispatchService {
               AND (b.booking_mode='MODE_B' OR (b.staff_wait_state='WAITING' AND b.staff_response_deadline>now()))
               AND b.required_staff_count > (SELECT count(*) FROM booking_assignments a
                 WHERE a.booking_id=b.id AND a.status IN ('ACCEPTED','COMPLETED'))
-            ORDER BY b.starts_at,b.id LIMIT ?
+            ORDER BY b.total_amount DESC,b.starts_at,b.id LIMIT ?
             """, Timestamp.from(now), Timestamp.from(now.plus(HORIZON_DAYS, ChronoUnit.DAYS)), BATCH_LIMIT + 1);
         var metrics = new HashMap<Long, Metrics>();
         var jobs = rows.stream().limit(BATCH_LIMIT).map(row -> job(row, profiles, metrics, now)).toList();
@@ -110,6 +111,10 @@ public class StaffDispatchService {
                 var scores = new LinkedHashMap<String, Integer>();
                 scores.put("skill", ((Number) skill.get("skill")).intValue());
                 if (data.rating() != null) scores.put("rating", (int) Math.round(data.rating() * 20));
+                else if (profile.get("initialRating") instanceof Number rating)
+                    scores.put("rating", (int) Math.round(rating.doubleValue() * 20));
+                if (profile.get("experienceYears") instanceof Number years)
+                    scores.put("experience", (int) Math.round(Math.min(10.0, Math.max(0.0, years.doubleValue())) * 10));
                 if (data.completed() + data.missed() > 0) scores.put("reliability",
                     (int) Math.round(100.0 * data.completed() / (data.completed() + data.missed())));
                 scores.put("workload", (int) Math.round(100 * (1 - Math.min(1, data.workloadHours() / 40))));
@@ -120,7 +125,7 @@ public class StaffDispatchService {
             }
         }
         return new Job(id, row.get("booking_code").toString(), mode, start.toInstant(), end.toInstant(),
-            ((Number) row.get("remaining")).intValue(), candidates);
+            ((Number) row.get("remaining")).intValue(), ((Number) row.get("total_amount")).longValue(), candidates);
     }
 
     private Metrics metrics(long staff, Instant now) {

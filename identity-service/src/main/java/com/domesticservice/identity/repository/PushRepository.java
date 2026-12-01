@@ -13,7 +13,9 @@ public class PushRepository {
         JOIN account_sessions s ON s.user_id=d.user_id AND s.token_hash=d.session_hash AND s.expires_at>now()
         JOIN users u ON u.id=n.user_id AND u.status='ACTIVE'
         WHERE n.created_at>=d.created_at AND n.created_at>now()-interval '1 day'
-         AND n.notification_type IN ('SCHEDULE_UPDATE','CALL_INCOMING') AND jsonb_exists(n.payload,'expiresAt')
+         AND (n.notification_type IN ('SCHEDULE_UPDATE','CALL_INCOMING')
+              OR (n.notification_type='NEW_JOB_AVAILABLE' AND u.role='STAFF'))
+         AND jsonb_exists(n.payload,'expiresAt')
          AND (n.payload->>'expiresAt')::timestamptz>now()
         ON CONFLICT DO NOTHING
         """);}

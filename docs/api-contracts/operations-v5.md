@@ -115,11 +115,13 @@ Mode A chỉ chọn một Staff và phải chờ Staff chấp nhận; gói nhi�
 
 Chat chỉ cho thành viên; đơn kết thúc đóng gửi tin. Không có phản hồi chat/nhận việc bằng timer. Tạo booking dùng bước xác nhận quote giữa hai service: booking commit với pricingConfirmed=false, consume quote, rồi mới bật matching. Bản ghi chưa xác nhận không được Staff nhận; outbox pending được giữ để xử lý nếu service gián đoạn.
 
-Điều phối Staff chạy ở Booking Service khi xử lý sự kiện Mode B chuyển sang tìm nhân viên. Mỗi lượt xét tối đa 20 ca mở theo thứ tự giờ bắt đầu trong 7 ngày. `staff_dispatch_runs` lưu thời điểm chụp dữ liệu, trọng số, các thành phần điểm, ứng viên, trạng thái bộ tối ưu và kết quả đối chiếu. Điểm tổng mỗi ứng viên dùng số nguyên từ 0 đến 10000, thành phần từ 0 đến 100.
+Điều phối Staff chạy ở Booking Service khi xử lý sự kiện Mode B chuyển sang tìm nhân viên. Mỗi lượt xét tối đa 20 ca mở trong 7 ngày theo giá đơn đã xác nhận giảm dần, rồi giờ bắt đầu. `staff_dispatch_runs` lưu thời điểm chụp dữ liệu, giá từng đơn, trọng số, các thành phần điểm, ứng viên, trạng thái bộ tối ưu và kết quả đối chiếu. Điểm tổng mỗi ứng viên dùng số nguyên từ 0 đến 10000, thành phần từ 0 đến 100.
 
-Trọng số thử nghiệm v1 gồm năng lực 35%, đánh giá đã công khai 25%, tin cậy 25% và lịch còn trống 15%. Tin cậy dùng ca hoàn thành và ca bỏ lỡ có bằng chứng trong 90 ngày. Tải công việc dùng giờ đã nhận trong 7 ngày, chuẩn hóa theo 40 giờ. Dữ liệu thiếu được bỏ khỏi phép tính của ứng viên rồi chuẩn hóa lại trọng số. Danh bạ Staff hiện chưa có tọa độ nên không tính khoảng cách.
+Trọng số điểm ứng viên gồm năng lực 30%, đánh giá 25%, kinh nghiệm 15%, tin cậy 20% và tải công việc 10%. Điểm đánh giá dùng trung bình đã công khai hoặc điểm khởi tạo đã lưu nếu chưa có đánh giá công khai. Kinh nghiệm lấy từ số năm trong hồ sơ Staff, mỗi năm được 10 điểm thành phần và đạt tối đa 100 điểm từ 10 năm. Tin cậy dùng ca hoàn thành và ca bỏ lỡ có bằng chứng trong 90 ngày. Tải công việc dùng giờ đã nhận trong 7 ngày, chuẩn hóa theo 40 giờ. Dữ liệu thiếu được bỏ khỏi phép tính của ứng viên rồi chuẩn hóa lại trọng số. Danh bạ Staff hiện chưa có tọa độ nên không tính khoảng cách.
 
-Mode A giữ người đã được mời, Mode B xét ứng viên qua cùng bộ lọc nhận ca. CP-SAT ưu tiên số ca đủ người, sau đó mới tối ưu tổng điểm và kiểm tra khoảng đệm 1 giờ. Nếu đội đề xuất vẫn đủ vị trí và còn đáp ứng điều kiện nhận thông báo, Booking báo đội đó trước và gửi tiếp cho các Staff đủ điều kiện sau ít nhất một phút nếu ca vẫn mở. Khi phương án thiếu người hoặc đã lỗi thời, Booking báo nhóm đủ điều kiện ngay. Khi Staff nhận ca, Booking Service kiểm tra lại lịch và số vị trí trong transaction ghi phân công và giữ chỗ.
+Mode A giữ người đã được mời, Mode B xét ứng viên qua cùng bộ lọc nhận ca. Bộ ghép v3 ưu tiên tổng số ca đủ người, rồi tổng mức ưu tiên theo giá của các ca đó, rồi điểm ứng viên. Bậc giá tăng theo từng mức giá trong lượt ghép. Với ca có bậc giá cao hơn, điểm ứng viên được cộng thêm theo bậc giá, trong đó phần ưu tiên dành cho đánh giá và kinh nghiệm có tỷ lệ 60/40. Phương án dự phòng dùng cùng thứ tự ưu tiên và kế hoạch tiếp tục kiểm tra khoảng đệm 1 giờ.
+
+Danh sách Mode B ở thứ tự Phù hợp hiển thị thu nhập ước tính cho một vị trí từ cao xuống thấp, rồi giờ bắt đầu. Nếu đội đề xuất vẫn đủ vị trí và còn đáp ứng điều kiện nhận thông báo, Booking báo đội đó trước và gửi tiếp cho các Staff đủ điều kiện sau ít nhất một phút nếu ca vẫn mở. Khi phương án thiếu người hoặc đã lỗi thời, Booking báo nhóm đủ điều kiện ngay. Khi Staff nhận ca, Booking Service kiểm tra lại lịch và số vị trí trong transaction ghi phân công và giữ chỗ.
 
 ## Finance
 
@@ -178,6 +180,8 @@ Tạo đơn chọn nhân viên yêu thích giới hạn tổng thời gian gói 
 
 Mobile tách Khách chọn bạn (Mode A, đếm lời mời của chính Staff, kể cả đang cần bật online/khôi phục điều kiện) và Tìm việc (Mode B còn phù hợp). Nút Mode A đỏ và nhấp nháy chậm khi số lời mời >0, tôn trọng giảm chuyển động; không đánh dấu đọc/xóa notification chuông. Poll matching đang có vẫn mỗi 5 giây, không tạo poll mới cho từng nút. Chi tiết ca dùng API thật; nhận trực tiếp qua claim, giữ kiểm tra điều kiện ở server và chuyển sang tiến trình ca sau khi ghi assignment thành công. Tiền mặt không yêu cầu chờ thanh toán trước khi di chuyển/làm việc; hoàn tất không tự ghi có thu nhập trước quyết toán.
 
+Với Mode B, API matching trả cơ hội đủ điều kiện theo thứ tự Phù hợp cho mọi dịch vụ. Backend kết hợp hạng theo giá trị toàn đơn và hạng theo giờ bắt đầu. Trọng số giá trị tăng theo số sao (tối đa 60%) và số năm kinh nghiệm trong hồ sơ (tối đa 40% ở 10 năm). Số sao lấy từ đánh giá đã xuất bản hoặc đã xử lý. Hồ sơ chưa có các đánh giá đó có thể dùng `initialRating` từ Identity, nếu đã được thiết lập. Mobile giữ thứ tự API khi chọn Phù hợp và cho phép đổi sang giờ bắt đầu hoặc thu nhập.
+
 
 ## Chat sau khi nhận ca và thông báo tin mới
 
@@ -192,3 +196,18 @@ PATCH /conversations/{id}/read nhận body tùy chọn {throughMessageId:<id tin
 - Ba giờ gợi ý và giờ tự chọn tuân thủ cửa sổ 7 ngày, cách hiện tại 2 giờ và kết thúc trước 20:00. Preview/giá mới vẫn lấy từ Catalog. Khi thêm addon, kiểm tra lại toàn bộ thời lượng.
 - Giữ nhân viên cũ hoặc chọn nhân viên khác dùng Mode A (một nhân viên), giao của các kết quả `/customer/staff` cho dịch vụ chính và dịch vụ liên quan; Mode B đăng việc cho nhân viên phù hợp tự nhận. Create vẫn kiểm tra lại trong khóa giao dịch, tránh lịch trùng khi hai khách đặt cùng lúc.
 - Chờ Mode A tối đa 5 phút cho lời mời mới và gia hạn mới. Sau hết hạn, khách có thể giữ đơn cũ trong lịch sử rồi đặt lại trên cùng màn hình với hai lựa chọn chọn người khác/hệ thống ghép, khóa người vừa hết hạn. Nhân viên từ chối cũng có hai lựa chọn này. Không tự tạo đơn thay thế hoặc hủy đơn đã nhận.
+
+## Tệp đính kèm khiếu nại
+
+Khách hàng đã đăng nhập có thể gửi `POST /api/v1/booking/bookings/{id}/incidents` dưới dạng
+`multipart/form-data` với `reason`, `requestKey`, `staffId` tùy chọn và các phần `files`.
+Đơn phải thuộc tài khoản gửi. Giới hạn 3 tệp, tổng 30 MB, mỗi ảnh 10 MB và mỗi video 20 MB, tối đa 2 phút.
+Định dạng ảnh gồm JPEG, PNG, WebP, HEIC, HEIF và AVIF. Định dạng video gồm MP4, MOV và WebM.
+JSON hiện có vẫn dùng được cho khiếu nại văn bản và báo cáo sự cố.
+Gửi lại cùng `requestKey` với cùng nội dung và tệp trả về mã khiếu nại đã lưu.
+
+Booking tải tệp lên Cloudinary với chế độ `authenticated` trước khi lưu khiếu nại.
+Cột `booking_incidents.attachment_urls` chỉ chứa danh sách URL gốc. Có thể đặt
+`CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY` và `CLOUDINARY_API_SECRET` trong `.env` của backend.
+API đọc lịch sử khiếu nại của tài khoản và `GET /api/v1/booking/admin/incidents` trả
+`attachments: [{type, url}]` với URL xem có chữ ký. API kiểm tra quyền trước khi trả liên kết.

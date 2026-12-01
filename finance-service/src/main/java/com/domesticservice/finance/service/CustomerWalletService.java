@@ -38,7 +38,7 @@ public class CustomerWalletService {
     private void lock(long customer){db.update("INSERT INTO customer_wallets(customer_id) VALUES (?) ON CONFLICT DO NOTHING",customer);db.queryForMap("SELECT * FROM customer_wallets WHERE customer_id=? FOR UPDATE",customer);}
     public Map<String,Object> wallet(String token){
         long customer=ServiceHttpClient.userId(identity.authenticate(token,"CUSTOMER"));
-        return tx.execute(state->{lock(customer);return Map.of("available",db.queryForObject("SELECT available_balance FROM customer_wallets WHERE customer_id=?",Long.class,customer),"transactions",db.queryForList("SELECT id,direction,transaction_type AS type,amount,booking_id AS \"bookingId\",created_at AS \"createdAt\" FROM customer_wallet_transactions WHERE customer_id=? ORDER BY id DESC LIMIT 100",customer));});
+        return tx.execute(state->{lock(customer);return Map.of("available",db.queryForObject("SELECT available_balance FROM customer_wallets WHERE customer_id=?",Long.class,customer),"reserved",db.queryForObject("SELECT reserved_balance FROM customer_wallets WHERE customer_id=?",Long.class,customer),"transactions",db.queryForList("SELECT id,direction,transaction_type AS type,amount,booking_id AS \"bookingId\",withdrawal_id AS \"withdrawalId\",created_at AS \"createdAt\" FROM customer_wallet_transactions WHERE customer_id=? ORDER BY id DESC LIMIT 100",customer));});
     }
     private long customer(String token) {
         if(key.isBlank())throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"Chưa cấu hình kết nối thanh toán nội bộ.");

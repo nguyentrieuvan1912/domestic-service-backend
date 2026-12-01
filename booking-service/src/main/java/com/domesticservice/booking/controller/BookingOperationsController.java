@@ -121,9 +121,22 @@ public class BookingOperationsController {
     @GetMapping("/bookings/{id}/incidents")
     public List<Map<String,Object>> incidents(@RequestHeader(value="Authorization",required=false)String token,@PathVariable long id){return flow.incidents(token,id);}
 
-    @PostMapping("/bookings/{id}/incidents")
+    @PostMapping(value = "/bookings/{id}/incidents", consumes = "application/json")
     public Map<String, Object> incident(@RequestHeader(value = "Authorization", required = false) String token, @PathVariable long id, @RequestBody Map<String, Object> body) {
         return flow.incident(token, id, body);
+    }
+
+    @PostMapping(value = "/bookings/{id}/incidents", consumes = "multipart/form-data")
+    public Map<String, Object> complaintWithAttachments(
+        @RequestHeader(value = "Authorization", required = false) String token, @PathVariable long id,
+        @RequestParam String reason, @RequestParam String requestKey, @RequestParam(required = false) String staffId,
+        @RequestParam(value = "files", required = false) List<org.springframework.web.multipart.MultipartFile> files
+    ) {
+        Map<String, Object> body = new HashMap<>();
+        body.put("reason", reason);
+        body.put("requestKey", requestKey);
+        if (staffId != null) body.put("staffId", staffId);
+        return flow.complaintWithAttachments(token, id, body, files == null ? List.of() : files);
     }
 
     @GetMapping("/reviews")

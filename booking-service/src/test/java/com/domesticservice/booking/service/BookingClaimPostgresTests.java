@@ -34,7 +34,7 @@ class BookingClaimPostgresTests {
     @Profile("booking-claim-verification")
     @EnableAutoConfiguration
     @EntityScan("com.domesticservice.booking.entity")
-    @Import({NativeQueryExecutor.class,BookingOperationsSqlRepository.class,BookingWorkflowSqlRepository.class,BookingWorkflowService.class,BookingCreationSqlRepository.class,StaffResponseSqlRepository.class,StaffDispatchService.class,StaffDispatchSolver.class,BookingEventDispatcherSqlRepository.class})
+    @Import({NativeQueryExecutor.class,BookingOperationsSqlRepository.class,BookingWorkflowSqlRepository.class,BookingWorkflowService.class,ComplaintMediaService.class,BookingCreationSqlRepository.class,StaffResponseSqlRepository.class,StaffDispatchService.class,StaffDispatchSolver.class,BookingEventDispatcherSqlRepository.class,MatchingNotificationEligibility.class})
     static class Config {
         @Bean(destroyMethod="stop") IdentityPeer identityPeer() throws Exception { return new IdentityPeer(); }
         @Bean BookingOperationsService operations(BookingOperationsSqlRepository repository, ObjectMapper json, IdentityPeer peer) {
@@ -72,6 +72,7 @@ class BookingClaimPostgresTests {
     @Autowired StaffDispatchService dispatch;
     @Autowired IdentityPeer identity;
     @Autowired BookingEventDispatcherSqlRepository dispatcherRepository;
+    @Autowired MatchingNotificationEligibility matchingNotifications;
     @Autowired ObjectMapper json;
     @Autowired PlatformTransactionManager manager;
     long seed; LocalDate date; Instant start;
@@ -94,7 +95,7 @@ class BookingClaimPostgresTests {
     @AfterEach void cleanup() {
         for(long booking:bookings) {
             db.update("DELETE FROM outbox_events WHERE aggregate_type='BOOKING' AND aggregate_id=?",booking);
-            for(String table:List.of("conversations","staff_reservations","booking_status_histories","booking_assignments"))
+            for(String table:List.of("reviews","conversations","staff_reservations","booking_status_histories","booking_assignments"))
                 db.update("DELETE FROM "+table+" WHERE booking_id=?",booking);
             db.update("DELETE FROM bookings WHERE id=?",booking);
         }
@@ -179,31 +180,47 @@ class BookingClaimPostgresTests {
             INSERT INTO outbox_events(aggregate_type,aggregate_id,event_type,payload)
             VALUES ('BOOKING',?,'MATCHING','{"status":"MATCHING","oldStatus":"PENDING"}')
             """, job);
-        var dispatcher = new BookingEventDispatcher(dispatcherRepository, json, workflow, dispatch, manager,
+        var dispatcher = new BookingEventDispatcher(dispatcherRepository, json, matchingNotifications, dispatch, manager,
             identity.url(), "verify-only");
         try {
             dispatcher.dispatch();
-            assertEquals(1, identity.notifications.size());
-            var first = json.readTree(identity.notifications.getFirst()).path("userIds").valueStream()
-                .map(node -> node.asLong()).toList();
-            assertEquals(2, first.size());
-            assertTrue(first.contains(customer));
-            long preferred = first.stream().filter(id -> id != customer).findFirst().orElseThrow();
+            assertEquals(2, identity.notifications.size());
+            var offer = json.readTree(identity.notifications.getFirst());
+            assertEquals("NEW_JOB_AVAILABLE", offer.path("type").asText());
+            assertEquals(job, offer.path("data").path("bookingId").asLong());
+            assertEquals(start.toString(), offer.path("data").path("expiresAt").asText());
+            assertEquals(1, offer.path("userIds").size());
+            long preferred = offer.path("userIds").path(0).asLong();
+            assertEquals(customer, json.readTree(identity.notifications.getLast()).path("userIds").path(0).asLong());
             assertTrue(preferred >= seed && preferred <= seed + 2);
             assertEquals(0, accepted(job));
 
             dispatcher.dispatch();
-            assertEquals(1, identity.notifications.size());
+            assertEquals(2, identity.notifications.size());
             assertEquals(1, db.update("UPDATE outbox_events SET created_at=now()-interval '2 minutes' WHERE aggregate_id=? AND event_type='MATCHING_BROADCAST'", job));
             dispatcher.dispatch();
-            assertEquals(2, identity.notifications.size());
-            var later = json.readTree(identity.notifications.getLast()).path("userIds").valueStream()
+            assertEquals(3, identity.notifications.size());
+            var broadcast = json.readTree(identity.notifications.getLast());
+            assertEquals(offer.path("eventKey").asText(), broadcast.path("eventKey").asText());
+            var later = broadcast.path("userIds").valueStream()
                 .map(node -> node.asLong()).toList();
             assertEquals(List.of(seed, seed + 1, seed + 2).stream().filter(id -> id != preferred).toList(), later);
             assertEquals(0, accepted(job));
         } finally {
             db.update("DELETE FROM staff_dispatch_runs WHERE jsonb_exists(result->'solver'->'proposal'->'teams',?)", Long.toString(job));
         }
+    }
+
+    @Test void pushValidityRechecksConflictsAndNotificationPreference() {
+        long offered = booking(1), conflicting = booking(1);
+        publishDirectory();
+        assertTrue(matchingNotifications.valid(offered, start.toString(), seed));
+        assertTrue(claim(seed, conflicting));
+        assertFalse(matchingNotifications.valid(offered, start.toString(), seed));
+        assertTrue(matchingNotifications.valid(offered, start.toString(), seed + 1));
+        db.update("UPDATE staff_schedule_settings SET match_notifications=false WHERE staff_id=?", seed + 1);
+        assertFalse(matchingNotifications.valid(offered, start.toString(), seed + 1));
+        assertFalse(matchingNotifications.valid(offered, start.plusSeconds(60).toString(), seed + 2));
     }
 
     private void publishDirectory() {
@@ -259,5 +276,38 @@ class BookingClaimPostgresTests {
         }
         assertEquals(1,race(inserts).stream().filter(Boolean::booleanValue).count());
         assertEquals(1,accepted(id));
+    }
+
+    @Test void automaticFeedRanksEstimatedIncomePerPosition() {
+        long standard = booking(1), split = booking(2), higherIncome = booking(1);
+        db.update("UPDATE bookings SET base_amount=150000,total_amount=150000 WHERE id=?", split);
+        db.update("UPDATE bookings SET base_amount=130000,total_amount=130000 WHERE id=?", higherIncome);
+        var items = (List<?>) workflow.matching("Bearer " + seed).get("items");
+        var ids = items.stream().map(item -> ((Number) ((Map<?, ?>) ((Map<?, ?>) item).get("opportunity")).get("id")).longValue()).toList();
+        assertEquals(List.of(higherIncome, standard, split), ids);
+    }
+
+    @Test void dispatchUsesPublishedRatingBeforeConfiguredInitialRating() {
+        long open = booking(1), historical = booking(1);
+        db.update("UPDATE bookings SET status='COMPLETED' WHERE id=?", historical);
+        db.update("""
+            INSERT INTO reviews(booking_id,customer_id,staff_id,service_id,rating,moderation_status)
+            VALUES (?,?,?,?,4,'PUBLISHED')
+            """, historical, seed, seed, seed);
+        identity.directory = """
+            [{"id":%d,"status":"AVAILABLE","isOnline":true,"initialRating":5,"experienceYears":8},
+             {"id":%d,"status":"AVAILABLE","isOnline":true,"initialRating":3.5,"experienceYears":4}]
+            """.formatted(seed, seed + 1);
+        var run = dispatch.runAutomatically();
+        assertNotNull(run);
+        try {
+            var job = run.result().path("jobs").path(0);
+            assertEquals(open, job.path("id").asLong());
+            var candidates = job.path("candidates");
+            assertEquals(80, candidates.path(0).path("components").path("rating").asInt());
+            assertEquals(70, candidates.path(1).path("components").path("rating").asInt());
+        } finally {
+            db.update("DELETE FROM staff_dispatch_runs WHERE id=?", run.id());
+        }
     }
 }

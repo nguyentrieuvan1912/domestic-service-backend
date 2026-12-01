@@ -19,13 +19,17 @@ public class BookingEventDispatcherSqlRepository {
 
     public List<Map<String, Object>> dispatchFindOutboxEvents() {
         return db.queryForList("""
-            SELECT e.id, (e.aggregate_type='BOOKING' AND e.event_type='MATCHING'
-                AND e.payload->>'status'='MATCHING' AND b.booking_mode='MODE_B' AND b.status='MATCHING'
-                AND b.starts_at>now() AND b.starts_at<=now()+interval '7 days') AS plan_needed
-            FROM outbox_events e LEFT JOIN bookings b ON b.id=e.aggregate_id
-            WHERE e.status IN ('PENDING','FAILED') AND e.attempts<20 AND e.event_type<>'PRICE_CONFIRMATION_PENDING'
-                AND (e.event_type<>'MATCHING_BROADCAST' OR e.created_at<=now()-interval '1 minute')
-            ORDER BY e.id LIMIT 10
+            WITH batch AS (
+                SELECT e.id, b.total_amount, (e.aggregate_type='BOOKING' AND e.event_type='MATCHING'
+                    AND e.payload->>'status'='MATCHING' AND b.booking_mode='MODE_B' AND b.status='MATCHING'
+                    AND b.starts_at>now() AND b.starts_at<=now()+interval '7 days') IS TRUE AS plan_needed
+                FROM outbox_events e LEFT JOIN bookings b ON b.id=e.aggregate_id
+                WHERE e.status IN ('PENDING','FAILED') AND e.attempts<20 AND e.event_type<>'PRICE_CONFIRMATION_PENDING'
+                    AND (e.event_type<>'MATCHING_BROADCAST' OR e.created_at<=now()-interval '1 minute')
+                ORDER BY e.id LIMIT 10
+            )
+            SELECT id, plan_needed FROM batch
+            ORDER BY plan_needed, CASE WHEN plan_needed THEN total_amount END DESC NULLS LAST, id
             """);
     }
 

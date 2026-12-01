@@ -28,15 +28,15 @@ public class BookingEventDispatcher {
 
     private final TransactionTemplate tx;
 
-    private final BookingWorkflowService flow;
+    private final MatchingNotificationEligibility matching;
     private final StaffDispatchService staffDispatch;
 
-    public BookingEventDispatcher(BookingEventDispatcherSqlRepository repository, ObjectMapper json, BookingWorkflowService flow,
+    public BookingEventDispatcher(BookingEventDispatcherSqlRepository repository, ObjectMapper json, MatchingNotificationEligibility matching,
                                   StaffDispatchService staffDispatch, PlatformTransactionManager manager,
                                   @Value("${clients.identity.base-url}") String url, @Value("${INTERNAL_SERVICE_TOKEN:}") String key) {
         this.repository = repository;
         this.json = json;
-        this.flow = flow;
+        this.matching = matching;
         this.staffDispatch = staffDispatch;
         identity = new ServiceHttpClient(url);
         this.key = key;
@@ -67,7 +67,7 @@ public class BookingEventDispatcher {
                     var payload = json.readValue(event.get("payload").toString(), new TypeReference<Map<String, Object>>() {
                     });
                     if ("MATCHING_BROADCAST".equals(event.get("event_type"))) {
-                        broadcastRemaining(id, b, json.valueToTree(payload).path("notified"));
+                        broadcastRemaining(b, json.valueToTree(payload).path("notified"));
                         repository.dispatchUpdateOutboxEvents2(id);
                         return;
                     }
@@ -98,14 +98,14 @@ public class BookingEventDispatcher {
                     boolean created = ("PENDING".equals(payload.get("oldStatus")) || "AWAITING_PAYMENT".equals(payload.get("oldStatus"))) && List.of("MATCHING", "STAFF_ASSIGNED").contains(state);
                     List<Long> preferred = List.of();
                     boolean widenLater = false;
-                    if ("MATCHING".equals(state) && openMatching(b)) {
-                        var eligible = eligibleMatchingStaff(b, users);
+                    if ("MATCHING".equals(state) && matching.open(b)) {
+                        var eligible = matching.recipients(b, users);
                         int remaining = ((Number) b.get("remaining")).intValue();
                         preferred = plannedTeams.path(b.get("id").toString()).valueStream()
                             .map(candidate -> candidate.path("staffId").asLong()).distinct().toList();
                         boolean fullPlan = preferred.size() == remaining && eligible.containsAll(preferred)
                             && ((Timestamp) b.get("starts_at")).toInstant().isAfter(Instant.now().plusSeconds(60));
-                        users.addAll(fullPlan ? preferred : eligible);
+                        sendMatchingOffer(b, fullPlan ? preferred : eligible.stream().toList());
                         widenLater = fullPlan;
                     }
                     String type = created ? "BOOKING_CREATED" : state.equals("COMPLETED") ? "SERVICE_COMPLETED" : state.equals("CANCELLED") ? "BOOKING_CANCELLED" : state.equals("IN_PROGRESS") ? "SERVICE_IN_PROGRESS" : state.equals("CONFIRMED") ? "STAFF_ACCEPTED" : "SYSTEM";
@@ -141,33 +141,23 @@ public class BookingEventDispatcher {
         return json.createObjectNode();
     }
 
-    private Set<Long> eligibleMatchingStaff(Map<String, Object> booking, Set<Long> excluded) {
-        Set<Long> eligible = new LinkedHashSet<>();
-        for (var staff : identity.list("/api/v1/identity/staff-directory", null)) {
-            long staffId = ServiceHttpClient.userId(staff);
-            if (excluded.contains(staffId)) continue;
-            var prefs = repository.dispatchFindStaffScheduleSettings(Boolean.class, staffId);
-            if ((prefs.isEmpty() || prefs.getFirst()) && flow.eligibility(staffId, booking, staff).isEmpty()) eligible.add(staffId);
-        }
-        return eligible;
-    }
-
-    private static boolean openMatching(Map<String, Object> booking) {
-        return "MODE_B".equals(booking.get("booking_mode")) && "MATCHING".equals(booking.get("status"))
-            && Boolean.TRUE.equals(booking.get("pricing_confirmed")) && ((Number) booking.get("remaining")).intValue() > 0
-            && ("CASH".equals(booking.get("payment_method")) || "PAID".equals(booking.get("payment_status")))
-            && ((Timestamp) booking.get("starts_at")).toInstant().isAfter(Instant.now());
-    }
-
-    private void broadcastRemaining(long id, Map<String, Object> booking, JsonNode notified) {
-        if (!openMatching(booking)) return;
+    private void broadcastRemaining(Map<String, Object> booking, JsonNode notified) {
+        if (!matching.open(booking)) return;
         var excluded = new HashSet<>(repository.dispatchFindBookingAssignments(Long.class, booking.get("id")));
         notified.valueStream().forEach(staff -> excluded.add(staff.asLong()));
-        var recipients = eligibleMatchingStaff(booking, excluded);
-        if (recipients.isEmpty()) return;
-        identity.internalEvent(key, Map.of("eventKey", "booking:" + id, "userIds", recipients.stream().toList(),
-            "type", "BOOKING_CREATED", "title", "Ca đang cần nhân viên",
-            "content", "Đơn " + booking.get("booking_code") + " còn vị trí trống. Mở ứng dụng để xem ca.",
-            "referenceId", booking.get("id"), "data", Map.of("bookingId", booking.get("id")), "bookingCreated", false));
+        sendMatchingOffer(booking, matching.recipients(booking, excluded).stream().toList());
+    }
+
+    private void sendMatchingOffer(Map<String, Object> booking, List<Long> recipients) {
+        Object bookingId = booking.get("id");
+        String startsAt = ((Timestamp) booking.get("starts_at")).toInstant().toString();
+        for (int start = 0; start < recipients.size(); start += 200) {
+            var batch = recipients.subList(start, Math.min(start + 200, recipients.size()));
+            identity.internalEvent(key, Map.of("eventKey", "matching:" + bookingId + ":" + startsAt, "userIds", batch,
+                "type", "NEW_JOB_AVAILABLE", "title", "Có ca mới trong khu vực của bạn",
+                "content", "Đơn " + booking.get("booking_code") + " đang cần nhân viên. Nhấn để xem và nhận ca.",
+                "referenceId", bookingId, "data", Map.of("bookingId", bookingId, "startsAt", startsAt, "expiresAt", startsAt),
+                "bookingCreated", false));
+        }
     }
 }

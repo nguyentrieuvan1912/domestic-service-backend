@@ -74,14 +74,10 @@ public class WithdrawalPayoutService {
         var snapshot=bankSnapshot(w);
         if(!directory.supports(Objects.toString(snapshot.get("bank_code"),""))) throw conflict("Ngân hàng nhận chưa được cấu hình hỗ trợ chi.");
         var prepared=tx.execute(state->{
-            repo.lockWallet(n(w,"staff_id"));var locked=repo.lockWithdrawal(id);
+            repo.lockWallet(w);var locked=repo.lockWithdrawal(id);
             var old=repo.find(id);if(old!=null) return Map.of("created",false,"payout",old);
             if(!"APPROVED".equals(locked.get("status"))) throw conflict("Yêu cầu chưa đủ điều kiện gửi lệnh chi.");
-            var bank=repo.bank(n(locked,"bank_account_id"));
-            if(!"VERIFIED".equals(bank.get("status")) || bank.get("verified_at")==null || Objects.toString(bank.get("verification_note"),"").isBlank()
-                || !Objects.equals(bank.get("staff_id"),locked.get("staff_id"))
-                || !Objects.equals(bank.get("bank_code"),snapshot.get("bank_code")) || !Objects.equals(bank.get("account_number"),snapshot.get("account_number"))
-                || !Objects.equals(bank.get("account_holder"),snapshot.get("account_holder"))) throw conflict("Tài khoản nhận cần được đối chiếu và xác minh lại trước khi chi.");
+            if(!repo.verifiedRecipient(locked,snapshot)) throw conflict("Tài khoản nhận cần được đối chiếu và xác minh lại trước khi chi.");
             return Map.of("created",true,"payout",repo.intent(id,actor));
         });
         if(!Boolean.TRUE.equals(prepared.get("created"))) return refreshInternal(id);
@@ -96,7 +92,7 @@ public class WithdrawalPayoutService {
     }
     public Map<String,Object> refresh(String token,long id) {
         var user=identity.authenticate(token,"STAFF","ADMIN");var w=requireWithdrawal(id);
-        if(!"ADMIN".equals(user.get("role")) && n(w,"staff_id")!=ServiceHttpClient.userId(user)) throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Không tìm thấy yêu cầu rút của bạn.");
+        if(!WithdrawalPayoutRepository.ownedBy(w,user)) throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Không tìm thấy yêu cầu rút của bạn.");
         var existing=repo.find(id);
         if(existing!=null && "SEPAY".equals(existing.get("provider")))return manual.refresh(token,id);
         return refreshInternal(id);
@@ -127,7 +123,7 @@ public class WithdrawalPayoutService {
     void reconcile(long id,Map<String,Object> proof) {
         var initial=requireWithdrawal(id);
         tx.executeWithoutResult(state->{
-            repo.lockWallet(n(initial,"staff_id"));var w=repo.lockWithdrawal(id);var p=repo.lock(n(repo.find(id),"id"));
+            repo.lockWallet(initial);var w=repo.lockWithdrawal(id);var p=repo.lock(n(repo.find(id),"id"));
             if(List.of("PAID","FAILED").contains(p.get("status"))) return;
             var bank=bankSnapshot(w);String providerId=Objects.toString(proof.get("id"),"");
             boolean match=providerId.matches("[A-Za-z0-9_-]{1,160}") && Objects.equals(p.get("reference_id"),proof.get("referenceId"))
