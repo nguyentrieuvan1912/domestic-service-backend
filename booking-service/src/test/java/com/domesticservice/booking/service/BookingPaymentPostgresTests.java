@@ -27,7 +27,7 @@ import static org.junit.jupiter.api.Assertions.*;
  properties={"spring.datasource.url=${BOOKING_WALLET_TEST_URL}","spring.datasource.username=postgres","spring.datasource.password=topup_test_only","spring.jpa.hibernate.ddl-auto=none","spring.flyway.enabled=true"})
 class BookingPaymentPostgresTests {
  @Configuration(proxyBeanMethods=false) @EnableAutoConfiguration
- @Import({NativeQueryExecutor.class,BookingOperationsSqlRepository.class,BookingWorkflowSqlRepository.class,BookingCreationSqlRepository.class,BookingWorkflowService.class,BookingCreationService.class})
+ @Import({NativeQueryExecutor.class,BookingOperationsSqlRepository.class,BookingWorkflowSqlRepository.class,BookingCreationSqlRepository.class,BookingWorkflowService.class,ComplaintMediaService.class,BookingCreationService.class})
  static class Config {
   @Bean(destroyMethod="stop") Peer peer(ObjectMapper json)throws Exception{return new Peer(json);}
   @Bean BookingOperationsService ops(BookingOperationsSqlRepository repo,ObjectMapper json,Peer peer){return new BookingOperationsService(repo,json,peer.url(),peer.url());}

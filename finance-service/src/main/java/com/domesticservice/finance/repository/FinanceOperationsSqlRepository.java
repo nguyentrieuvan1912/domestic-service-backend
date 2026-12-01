@@ -126,14 +126,14 @@ public class FinanceOperationsSqlRepository {
     }
 
     public List<Map<String, Object>> withdrawalsFindWithdrawals(Object... args) {
-        return db.queryForList("SELECT w.id,w.staff_id AS \"staffId\",w.amount,w.status,w.requested_at AS \"requestedAt\",w.automatic_requested AS \"automaticRequested\",w.approved_at AS \"approvedAt\",w.bank_account_snapshot::text AS \"bankAccount\",w.rejection_reason AS \"rejectionReason\",w.cancellation_reason AS \"cancellationReason\",w.cancelled_at AS \"cancelledAt\",w.cancelled_by AS \"cancelledBy\",p.provider AS \"payoutProvider\",p.status AS \"payoutStatus\",p.checked_at AS \"payoutCheckedAt\",p.provider_proof->'transactions'->0->>'state' AS \"payoutTransactionState\",coalesce(p.message,CASE WHEN w.automatic_requested AND w.status='APPROVED' THEN 'Đã lưu yêu cầu tự động; đang chờ nguồn chi đủ tiền và gửi lệnh payOS.' END) AS \"payoutMessage\" FROM withdrawals w LEFT JOIN withdrawal_payouts p ON p.withdrawal_id=w.id ORDER BY w.id DESC", args);
+        return db.queryForList("SELECT w.id,w.staff_id AS \"staffId\",w.customer_id AS \"customerId\",w.amount,w.status,w.requested_at AS \"requestedAt\",w.automatic_requested AS \"automaticRequested\",w.approved_at AS \"approvedAt\",w.bank_account_snapshot::text AS \"bankAccount\",w.rejection_reason AS \"rejectionReason\",w.cancellation_reason AS \"cancellationReason\",w.cancelled_at AS \"cancelledAt\",w.cancelled_by AS \"cancelledBy\",p.provider AS \"payoutProvider\",p.status AS \"payoutStatus\",p.checked_at AS \"payoutCheckedAt\",p.provider_proof->'transactions'->0->>'state' AS \"payoutTransactionState\",coalesce(p.message,CASE WHEN w.automatic_requested AND w.status='APPROVED' THEN 'Đã lưu yêu cầu tự động; đang chờ nguồn chi đủ tiền và gửi lệnh payOS.' END) AS \"payoutMessage\" FROM withdrawals w LEFT JOIN withdrawal_payouts p ON p.withdrawal_id=w.id ORDER BY w.id DESC", args);
     }
 
     public List<Map<String, Object>> reviewWithdrawalFindWithdrawalsForUpdate(Object... args) {
         return db.queryForList("SELECT * FROM withdrawals WHERE id=? FOR UPDATE", args);
     }
 
-    public List<Map<String,Object>> reviewWithdrawalFindWithdrawals(Object... args){return db.queryForList("SELECT staff_id FROM withdrawals WHERE id=?",args);}
+    public List<Map<String,Object>> reviewWithdrawalFindWithdrawals(Object... args){return db.queryForList("SELECT staff_id,customer_id FROM withdrawals WHERE id=?",args);}
 
     public int reviewWithdrawalUpdateStaffBalances(Object... args) {
         return db.update("UPDATE staff_balances SET reserved_balance=reserved_balance-?,available_balance=available_balance+?,version=version+1,updated_at=now() WHERE id=?", args);
@@ -152,7 +152,7 @@ public class FinanceOperationsSqlRepository {
     }
 
     public List<Map<String, Object>> transactionsFindWithdrawals(Object... args) {
-        return db.queryForList("SELECT id,staff_id,amount,status,requested_at AS created_at,rejection_reason AS admin_note FROM withdrawals ORDER BY id DESC", args);
+        return db.queryForList("SELECT id,staff_id,customer_id,amount,status,requested_at AS created_at,rejection_reason AS admin_note FROM withdrawals ORDER BY id DESC", args);
     }
 
     public List<Map<String, Object>> transactionsFindRefunds(Object... args) {

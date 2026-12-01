@@ -99,7 +99,7 @@ public class BookingWorkflowSqlRepository {
     }
 
     public List<Map<String, Object>> matchingExistsBookings(Object... args) {
-        return db.queryForList("SELECT * FROM bookings b WHERE b.pricing_confirmed=true AND b.status IN ('PENDING','MATCHING','STAFF_ASSIGNED') AND b.starts_at>now() AND (b.booking_mode<>'MODE_A' OR (b.staff_wait_state='WAITING' AND b.staff_response_deadline>now())) AND (b.booking_mode='MODE_B' OR EXISTS(SELECT 1 FROM booking_assignments a WHERE a.booking_id=b.id AND a.staff_id=? AND a.status='ASSIGNED')) AND NOT EXISTS(SELECT 1 FROM booking_assignments mine WHERE mine.booking_id=b.id AND mine.staff_id=? AND mine.status IN ('ACCEPTED','COMPLETED','REJECTED')) ORDER BY b.starts_at", args);
+        return db.queryForList("SELECT * FROM bookings b WHERE b.pricing_confirmed=true AND b.status IN ('PENDING','MATCHING','STAFF_ASSIGNED') AND b.starts_at>now() AND (b.booking_mode<>'MODE_A' OR (b.staff_wait_state='WAITING' AND b.staff_response_deadline>now())) AND (b.booking_mode='MODE_B' OR EXISTS(SELECT 1 FROM booking_assignments a WHERE a.booking_id=b.id AND a.staff_id=? AND a.status='ASSIGNED')) AND NOT EXISTS(SELECT 1 FROM booking_assignments mine WHERE mine.booking_id=b.id AND mine.staff_id=? AND mine.status IN ('ACCEPTED','COMPLETED','REJECTED')) ORDER BY b.starts_at,b.id", args);
     }
 
     public <T> T opportunityDetailExistsBookingAssignments(Class<T> type, Object... args) {
@@ -285,13 +285,41 @@ public class BookingWorkflowSqlRepository {
     public List<Map<String, Object>> publicReviewStatsCountReviews(Object... args) {
         return db.queryForList("SELECT service_id AS \"serviceId\",count(*) AS \"reviewCount\",avg(rating) AS rating FROM reviews WHERE moderation_status IN ('PUBLISHED','RESOLVED') GROUP BY service_id", args);
     }
-    public long customerComplaint(long booking,long user,String reason,String key,Object staffValue){
-        db.queryForMap("SELECT id FROM bookings WHERE id=? FOR UPDATE",booking);
-        Long staff=null;if(staffValue!=null){try{staff=Long.parseLong(staffValue.toString());}catch(NumberFormatException ex){throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST,"Nhân viên không hợp lệ.");}
-          if(db.queryForList("SELECT id FROM booking_assignments WHERE booking_id=? AND staff_id=?",booking,staff).isEmpty())throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST,"Nhân viên không thuộc đơn.");}
-        var old=db.queryForList("SELECT * FROM booking_incidents WHERE reporter_id=? AND client_key=?",user,key);if(!old.isEmpty()){var r=old.getFirst();if(((Number)r.get("booking_id")).longValue()!=booking||!reason.equals(r.get("reason"))||!java.util.Objects.equals(staff,r.get("reported_staff_id")))throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,"Yêu cầu đã tồn tại với nội dung khác.");return ((Number)r.get("id")).longValue();}
-        return db.insert("INSERT INTO booking_incidents(booking_id,reporter_id,reporter_role,reason,client_key,reported_staff_id) VALUES (?,?,'CUSTOMER',?,?,?)",booking,user,reason,key,staff);
+    public void lockComplaint(long reporter, String requestKey) {
+        db.queryForList("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", "complaint:" + reporter + ":" + requestKey);
     }
-    public List<Map<String,Object>> ownedIncidents(long id,long user,boolean admin){return admin?db.queryForList("SELECT * FROM booking_incidents WHERE booking_id=? ORDER BY id DESC",id):db.queryForList("SELECT * FROM booking_incidents WHERE booking_id=? AND reporter_id=? ORDER BY id DESC",id,user);}
+    public Long complaintStaff(long booking, Object staffValue) {
+        if (staffValue == null) return null;
+        long staff;
+        try {
+            staff = Long.parseLong(staffValue.toString());
+        } catch (NumberFormatException ex) {
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST, "Nhân viên không hợp lệ.");
+        }
+        if (db.queryForList("SELECT id FROM booking_assignments WHERE booking_id=? AND staff_id=?", booking, staff).isEmpty())
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST, "Nhân viên không thuộc đơn.");
+        return staff;
+    }
+    public List<Map<String,Object>> findComplaint(long user, String key) {
+        return db.queryForList("""
+            SELECT id, booking_id, reason, reported_staff_id, CAST(attachment_urls AS text) AS "attachmentJson"
+            FROM booking_incidents WHERE reporter_id=? AND client_key=?
+            """, user, key);
+    }
+    public long insertComplaint(long booking, long user, String reason, String key, Long staff, String attachmentJson) {
+        return db.insert("""
+            INSERT INTO booking_incidents(booking_id, reporter_id, reporter_role, reason, client_key, reported_staff_id, attachment_urls)
+            VALUES (?,?,'CUSTOMER',?,?,?,CAST(? AS jsonb))
+            """, booking, user, reason, key, staff, attachmentJson);
+    }
+    public List<Map<String,Object>> ownedIncidents(long id,long user,boolean admin) {
+        String select = """
+            SELECT id, booking_id, reporter_id, reporter_role, reason, status, created_at, client_key, reported_staff_id,
+                   CAST(attachment_urls AS text) AS "attachmentJson"
+            FROM booking_incidents WHERE booking_id=?
+            """;
+        return admin ? db.queryForList(select + " ORDER BY id DESC", id)
+            : db.queryForList(select + " AND reporter_id=? ORDER BY id DESC", id, user);
+    }
     public List<Map<String,Object>> forgottenRemediations(){return db.queryForList("SELECT r.*,b.booking_code FROM forgotten_job_remediations r JOIN bookings b ON b.id=r.booking_id ORDER BY r.id DESC");}
 }

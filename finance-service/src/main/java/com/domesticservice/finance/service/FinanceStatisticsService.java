@@ -36,7 +36,7 @@ public class FinanceStatisticsService {
         var rows=new ArrayList<Map<String,Object>>();
         for(var source:repository.reportRecords(start,start.plusYears(1))) {
             Map<String,Object> row=new LinkedHashMap<>();
-            for(String key:List.of("kind","id","bookingId","actorId","amount","status","effectiveAt","method","reference","description","serviceAmount","staffAmount","tipAmount"))
+            for(String key:List.of("kind","id","bookingId","actorId","actorRole","amount","status","effectiveAt","method","reference","description","serviceAmount","staffAmount","tipAmount"))
                 if(source.containsKey(key)) row.put(key,source.get(key));
             Object date=row.get("effectiveAt");
             if(date instanceof java.sql.Timestamp time) row.put("effectiveAt",time.toInstant().toString());

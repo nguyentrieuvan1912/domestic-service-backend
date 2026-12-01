@@ -25,7 +25,12 @@ public class LiveKitService {
             var mac=Mac.getInstance("HmacSHA256");mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8),"HmacSHA256"));return data+"."+encoder.encodeToString(mac.doFinal(data.getBytes(StandardCharsets.UTF_8)));
         }catch(Exception e){throw new IllegalStateException("Không tạo được token cuộc gọi.",e);}
     }
-    public String join(String room,long user,String name){requireReady();long now=Instant.now().getEpochSecond();return sign(Map.of("iss",key,"sub","user-"+user,"name",name,"iat",now,"nbf",now-5,"exp",now+60,"video",Map.of("roomJoin",true,"room",room,"canPublish",true,"canSubscribe",true,"canPublishData",false)));}
+    public String join(String room,long user,String name){
+        requireReady();
+        long now=Instant.now().getEpochSecond();
+        var grant=Map.of("roomJoin",true,"room",room,"canPublish",true,"canPublishSources",List.of("microphone"),"canSubscribe",true,"canPublishData",false);
+        return sign(Map.of("iss",key,"sub","user-"+user,"name",name,"iat",now,"nbf",now-5,"exp",now+60,"video",grant));
+    }
     public void create(String room){rpc("CreateRoom",room,Map.of("name",room,"max_participants",2,"empty_timeout",60,"departure_timeout",10));}
     public void close(String room,long caller,long callee){
         // LiveKit Cloud revokes participant tokens even if the participant already left.

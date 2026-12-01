@@ -9,6 +9,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.ObjectMapper;
 import com.domesticservice.finance.repository.FinanceOperationsSqlRepository;
+import com.domesticservice.finance.repository.WithdrawalPayoutRepository;
 
 @Service
 public class FinanceOperationsService {
@@ -23,6 +24,8 @@ public class FinanceOperationsService {
     private BankAccountLookupService bankLookup;
     private WithdrawalPayoutService payouts;
     private CustomerWalletService customerWallet;
+    @org.springframework.beans.factory.annotation.Autowired
+    private WithdrawalPayoutRepository withdrawalPayouts;
     @org.springframework.beans.factory.annotation.Autowired
     public void customerWallet(CustomerWalletService customerWallet){this.customerWallet=customerWallet;}
     @org.springframework.beans.factory.annotation.Autowired(required=false)
@@ -251,7 +254,7 @@ public class FinanceOperationsService {
     public Map<String,Object> cancelWithdrawal(String token,long id){
         long staff=ServiceHttpClient.userId(identity.authenticate(token,"STAFF"));
         var initial=repository.reviewWithdrawalFindWithdrawals(id);
-        if(initial.isEmpty() || ((Number)initial.getFirst().get("staff_id")).longValue()!=staff)
+        if(initial.isEmpty() || !Objects.equals(initial.getFirst().get("staff_id"),staff))
             throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Không tìm thấy yêu cầu rút của bạn.");
         // Approval, cancellation and payout all lock wallet before withdrawal.
         var wallet=balance(staff,true);
@@ -284,7 +287,9 @@ public class FinanceOperationsService {
         // Use the same wallet -> withdrawal lock order as payout preparation/settlement.
         var beforeReview=repository.reviewWithdrawalFindWithdrawals(id);
         if(beforeReview.isEmpty())throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Không tìm thấy yêu cầu rút.");
-        balance(((Number)beforeReview.getFirst().get("staff_id")).longValue(),true);
+        var owner = beforeReview.getFirst();
+        if (owner.get("customer_id") != null) withdrawalPayouts.lockWallet(owner);
+        else balance(((Number)owner.get("staff_id")).longValue(),true);
         var rows = repository.reviewWithdrawalFindWithdrawalsForUpdate(id);
         if (rows.isEmpty())
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy yêu cầu rút.");
@@ -296,17 +301,25 @@ public class FinanceOperationsService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Yêu cầu đã kết thúc.");
         if (!List.of("APPROVED", "REJECTED").contains(next))
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Chỉ được duyệt hoặc từ chối. Chưa có nhà cung cấp xác minh chuyển tiền nên không được đánh dấu đã chi.");
+        if (w.get("customer_id") != null && "APPROVED".equals(next)) {
+            var bank = json.readValue(w.get("bank_account_snapshot").toString(),
+                new tools.jackson.core.type.TypeReference<Map<String,Object>>() {});
+            if (!withdrawalPayouts.verifiedRecipient(w, bank)) throw bad("Chưa xác minh được tài khoản ngân hàng nhận.");
+        }
         if ("REJECTED".equals(next)) {
             String reason = text(b, "reason", 2000, true);
-            var wallet = balance(((Number) w.get("staff_id")).longValue(), true);
-            long amount = ((Number) w.get("amount")).longValue(), balanceId = ((Number) wallet.get("id")).longValue();
-            ledger(balanceId, "DEBIT", "RESERVED", "RELEASE", amount, id, "withdraw:" + id + ":release-reserved");
-            ledger(balanceId, "CREDIT", "AVAILABLE", "RELEASE", amount, id, "withdraw:" + id + ":release-available");
-            repository.reviewWithdrawalUpdateStaffBalances(amount, amount, balanceId);
+            if (w.get("customer_id") != null) withdrawalPayouts.releaseCustomer(w);
+            else {
+                var wallet = balance(((Number) w.get("staff_id")).longValue(), true);
+                long amount = ((Number) w.get("amount")).longValue(), balanceId = ((Number) wallet.get("id")).longValue();
+                ledger(balanceId, "DEBIT", "RESERVED", "RELEASE", amount, id, "withdraw:" + id + ":release-reserved");
+                ledger(balanceId, "CREDIT", "AVAILABLE", "RELEASE", amount, id, "withdraw:" + id + ":release-available");
+                repository.reviewWithdrawalUpdateStaffBalances(amount, amount, balanceId);
+            }
             repository.reviewWithdrawalUpdateWithdrawals(reason, admin, id);
         } else
             repository.reviewWithdrawalUpdateWithdrawals2(admin, id);
-        event(((Number) w.get("staff_id")).longValue(), "WITHDRAWAL_REVIEWED", id, "Yêu cầu rút tiền: " + next + ". Duyệt yêu cầu chưa đồng nghĩa đã chuyển tiền.");
+        if (w.get("staff_id") instanceof Number staff) event(staff.longValue(), "WITHDRAWAL_REVIEWED", id, "Yêu cầu rút tiền: " + next + ". Duyệt yêu cầu chưa đồng nghĩa đã chuyển tiền.");
         return Map.of("id", id, "status", next);
     }
 
@@ -317,7 +330,7 @@ public class FinanceOperationsService {
             result.add(transaction(p, "PAYMENT", "customer_id"));
         }
         for (var w : repository.transactionsFindWithdrawals()) {
-            result.add(transaction(w, "PAYOUT", "staff_id"));
+            result.add(transaction(w, "PAYOUT", w.get("customer_id") != null ? "customer_id" : "staff_id"));
         }
         for (var r : repository.transactionsFindRefunds()) {
             result.add(transaction(r, "REFUND", "customer_id"));
@@ -332,6 +345,7 @@ public class FinanceOperationsService {
         result.put("type", type);
         result.put("bookingId", row.get("booking_id"));
         result.put("actorId", row.get(actor));
+        result.put("actorRole", "staff_id".equals(actor) ? "STAFF" : "CUSTOMER");
         result.put("amount", row.get("amount"));
         result.put("status", List.of("PAID", "PROCESSED").contains(row.get("status")) ? "SUCCESS" : List.of("FAILED", "REJECTED", "CANCELLED").contains(row.get("status")) ? "FAILED" : "PENDING");
         result.put("rawStatus", row.get("status"));

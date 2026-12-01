@@ -31,6 +31,8 @@ public class AiTranscriptionService {
         "(?iu)(?<![\\p{L}\\p{M}])(đi\\s+)chờ(?=\\s+hộ(?![\\p{L}\\p{M}]))");
     private static final Pattern SHORT_GROCERY_REQUEST = Pattern.compile(
         "(?iu)^((?:(?:tôi|mình|em|anh|chị)\\s+)?(?:(?:muốn|cần)\\s+)?đi\\s+)chờ((?:\\s+(?:ạ|nhé))?[.!?…]*)$");
+    private static final Pattern SPLIT_SERVICE_WORD = Pattern.compile(
+        "(?iu)(?<![\\p{L}\\p{M}])(d ?ịch) (v ?ụ)(?![\\p{L}\\p{M}])");
     private final RestClient whisper;
     private final boolean fullContext;
     private final Semaphore available = new Semaphore(1);
@@ -61,8 +63,9 @@ public class AiTranscriptionService {
             });
             multipart.add("language", "vi");
             multipart.add("response_format", "verbose_json");
+            multipart.add("no_language_probabilities", "true");
             multipart.add("token_timestamps", "false");
-            multipart.add("vad_threshold", "0.65");
+            multipart.add("vad_threshold", "0.58");
             multipart.add("no_speech_thold", "0.35");
             double audioDuration = pcmWavDuration(data, extension);
             int context = fullContext ? 0 : shortWavContext(audioDuration);
@@ -73,7 +76,7 @@ public class AiTranscriptionService {
         } catch (RestClientResponseException failure) {
             if (failure.getStatusCode().value() == 400 || (failure.getStatusCode().value() == 500
                 && failure.getResponseBodyAsString().contains("FFmpeg conversion failed."))) {
-                throw bad("Không đọc được bản thu âm. Bạn thử thu lại nhé.");
+                throw bad("Chưa nghe rõ lời nói hoặc không đọc được bản thu âm. Bạn thử thu lại nhé.");
             }
             throw unavailable();
         } catch (IOException | RestClientException failure) {
@@ -111,7 +114,10 @@ public class AiTranscriptionService {
         }
         if (transcript.length() == 0) throw unclearSpeech();
         // Fix this common grocery-service homophone while preserving ordinary uses of “chờ”.
-        String text = GROCERY_SERVICE.matcher(transcript.toString()).replaceAll("$1chợ");
+        String text = transcript.toString().replaceAll("\\s+", " ");
+        text = SPLIT_SERVICE_WORD.matcher(text).replaceAll(
+            match -> match.group(1).replace(" ", "") + " " + match.group(2).replace(" ", ""));
+        text = GROCERY_SERVICE.matcher(text).replaceAll("$1chợ");
         return SHORT_GROCERY_REQUEST.matcher(text).replaceFirst("$1chợ$2");
     }
 

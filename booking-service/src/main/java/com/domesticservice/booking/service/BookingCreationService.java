@@ -156,11 +156,16 @@ public class BookingCreationService {
             item.put("operatingDistricts", repository.staffSearchFindStaffAreas(String.class, staff));
             item.put("competencies", eligible.stream().map(skill -> skill.get("name")).toList());
             var stats = repository.staffSearchCountReviews(staff);
-            item.put("rating", stats.get("rating"));
+            item.put("rating", BookingWorkflowService.effectiveRating(stats, profile, 5));
             item.put("reviewCount", stats.get("reviews"));
             item.put("completedBookingsCount", repository.staffSearchCountBookingAssignments(Long.class, staff));
             result.add(item);
         }
+        result.sort(Comparator.<Map<String, Object>>comparingDouble(item -> ((Number) item.get("rating")).doubleValue())
+            .reversed()
+            .thenComparing(Comparator.comparingDouble((Map<String, Object> item) ->
+                item.get("experienceYears") instanceof Number years ? years.doubleValue() : 0).reversed())
+            .thenComparingLong(ServiceHttpClient::userId));
         return result;
     }
 

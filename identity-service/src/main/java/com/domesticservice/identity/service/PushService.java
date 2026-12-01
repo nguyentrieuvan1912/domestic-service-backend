@@ -37,7 +37,7 @@ public class PushService {
         return json.readValue(response.body(),new TypeReference<Map<String,Object>>(){});
     }
     private boolean valid(Map<String,Object> data,Map<String,Object> row)throws Exception{
-        var body=new HashMap<String,Object>(data);body.put("userId",row.get("user_id"));
+        var body=new HashMap<String,Object>(data);body.put("userId",row.get("user_id"));body.put("type",row.get("notification_type"));
         var request=HttpRequest.newBuilder(URI.create(bookingUrl+"/api/v1/booking/internal/push-validity")).timeout(Duration.ofSeconds(5)).header("Content-Type","application/json").header("X-Service-Key",serviceKey).POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body))).build();
         var response=http.send(request,HttpResponse.BodyHandlers.ofString());if(response.statusCode()!=200)throw new IllegalStateException("Validation unavailable");
         return Boolean.TRUE.equals(json.readValue(response.body(),new TypeReference<Map<String,Object>>(){}).get("valid"));

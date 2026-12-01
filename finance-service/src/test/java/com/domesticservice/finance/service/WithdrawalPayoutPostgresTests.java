@@ -38,6 +38,10 @@ class WithdrawalPayoutPostgresTests {
         @Bean FinanceOperationsService operations(com.domesticservice.finance.repository.FinanceOperationsSqlRepository repo,ObjectMapper json,Peer peer,PayoutBankDirectory directory,PayoutProperties config){return new FinanceOperationsService(repo,json,peer.url(),peer.url(),directory,config);}
         @Bean Pay2sBankLookupClient lookupClient(Peer peer,ObjectMapper json){return new Pay2sBankLookupClient("lookup-test-only",json,HttpClient.newHttpClient(),URI.create(peer.url()+"/lookup"));}
         @Bean BankAccountLookupService lookup(Pay2sBankLookupClient client,com.domesticservice.finance.repository.BankLookupRepository repo,PayoutBankDirectory directory,Peer peer,PlatformTransactionManager manager,ObjectMapper json){return new BankAccountLookupService(client,repo,directory,peer.url(),manager,json);}
+        @Bean CustomerWithdrawalService customerWithdrawals(NativeQueryExecutor db, WithdrawalPayoutRepository repo,
+            BankAccountLookupService lookup, PayoutProperties config, PayoutBankDirectory directory, ObjectMapper json, Peer peer) {
+            return new CustomerWithdrawalService(db, repo, lookup, config, directory, json, peer.url());
+        }
     }
     static class Peer {
         final HttpServer server;final PayosPayoutClient client;final ObjectMapper json;
@@ -55,7 +59,9 @@ class WithdrawalPayoutPostgresTests {
                     byte[] payload=json.writeValueAsBytes(result);exchange.sendResponseHeaders(200,payload.length);exchange.getResponseBody().write(payload);exchange.close();return;
                 }else if(path.contains("/auth/me")) {
                     String token=exchange.getRequestHeaders().getFirst("Authorization").replace("Bearer ","");
-                    data=Map.of("id","admin".equals(token)?1L:Long.parseLong(token),"role","admin".equals(token)?"ADMIN":"STAFF");
+                    data="admin".equals(token) ? Map.of("id",1L,"role","ADMIN")
+                        : token.startsWith("customer-") ? Map.of("id",Long.parseLong(token.substring(9)),"role","CUSTOMER")
+                        : Map.of("id",Long.parseLong(token),"role","STAFF");
                     byte[] payload=json.writeValueAsBytes(data);exchange.sendResponseHeaders(200,payload.length);exchange.getResponseBody().write(payload);exchange.close();return;
                 }else if(path.endsWith("/balance")) data=Map.of("accountNumber",sourceAccount,"accountName","TEST COMPANY","currency","VND","balance",sourceBalance);
                 else if("POST".equals(exchange.getRequestMethod())) {
@@ -80,6 +86,7 @@ class WithdrawalPayoutPostgresTests {
     }
     @Autowired WithdrawalPayoutService service;@Autowired JdbcTemplate db;@Autowired Peer peer;@Autowired FinanceOperationsService operations;@Autowired BankAccountLookupService lookup;
     @Autowired com.domesticservice.finance.repository.BankLookupRepository lookupRepo;
+    @Autowired CustomerWithdrawalService customerWithdrawals;
     @Autowired PlatformTransactionManager transactionManager;
     long staff,id;
     @BeforeEach void prepare(){
@@ -92,6 +99,88 @@ class WithdrawalPayoutPostgresTests {
     }
     String reference(){return db.queryForObject("SELECT reference_id FROM withdrawal_payouts WHERE withdrawal_id=?",String.class,id);}
     long amount(String field){return db.queryForObject("SELECT "+field+" FROM staff_balances WHERE staff_id=?",Long.class,staff);}
+    @Test void customerHoldAndCancellationAreIdempotentAndBoundToTheCustomer() throws Exception {
+        long customer = staff + 1;
+        String token = "Bearer customer-" + customer;
+        var body = customerWithdrawal(customer, token);
+        long foreign = customer + 1;
+        assertEquals(409, assertThrows(ResponseStatusException.class,
+            () -> customerWithdrawals.create("Bearer customer-" + foreign, body)).getStatusCode().value());
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var first = pool.submit(() -> customerWithdrawals.create(token, body));
+            var second = pool.submit(() -> customerWithdrawals.create(token, body));
+            assertEquals(first.get(), second.get());
+        }
+        long id = ((Number) customerWithdrawals.list(token).getFirst().get("id")).longValue();
+        assertEquals(20000L, customerBalance(customer, "available_balance"));
+        assertEquals(10000L, customerBalance(customer, "reserved_balance"));
+        assertTrue(customerWithdrawals.list("Bearer customer-" + foreign).isEmpty());
+        assertEquals(404, assertThrows(ResponseStatusException.class,
+            () -> customerWithdrawals.cancel("Bearer customer-" + foreign, id)).getStatusCode().value());
+        assertEquals(404, assertThrows(ResponseStatusException.class,
+            () -> operations.cancelWithdrawal("Bearer " + staff, id)).getStatusCode().value());
+        assertEquals("CANCELLED", customerWithdrawals.cancel(token, id).get("status"));
+        assertEquals("CANCELLED", customerWithdrawals.cancel(token, id).get("status"));
+        assertEquals(30000L, customerBalance(customer, "available_balance"));
+        assertEquals(0L, customerBalance(customer, "reserved_balance"));
+        assertEquals(2, db.queryForObject("SELECT count(*) FROM customer_wallet_transactions WHERE withdrawal_id=?", Integer.class, id));
+    }
+
+    @Test void customerPayoutRequiresApprovalAndOnlyProviderSuccessConsumesTheHold() {
+        long customer = staff + 1;
+        String token = "Bearer customer-" + customer;
+        var body = customerWithdrawal(customer, token);
+        long id = ((Number) customerWithdrawals.create(token, body).get("id")).longValue();
+        assertEquals(409, assertThrows(ResponseStatusException.class, () -> service.dispatch("Bearer admin", id, true)).getStatusCode().value());
+        operations.reviewWithdrawal("Bearer admin", id, Map.of("status", "APPROVED"));
+        assertEquals(409, assertThrows(ResponseStatusException.class, () -> customerWithdrawals.cancel(token, id)).getStatusCode().value());
+        service.dispatch("Bearer admin", id, true);
+        assertEquals(10000L, customerBalance(customer, "reserved_balance"));
+        assertEquals("PROCESSING", customerWithdrawals.list(token).getFirst().get("status"));
+        String ref = db.queryForObject("SELECT reference_id FROM withdrawal_payouts WHERE withdrawal_id=?", String.class, id);
+        peer.state(ref, "SUCCEEDED");
+        service.refresh("Bearer admin", id);
+        service.refresh("Bearer admin", id);
+        assertEquals("PAID", customerWithdrawals.list(token).getFirst().get("status"));
+        assertEquals(0L, customerBalance(customer, "reserved_balance"));
+        assertEquals(20000L, customerBalance(customer, "available_balance"));
+        assertEquals(1, peer.creates.get());
+        assertEquals(1, db.queryForObject("""
+            SELECT count(*) FROM payout_money_entries e JOIN withdrawal_payouts p ON p.id=e.payout_id
+            WHERE p.withdrawal_id=? AND e.account='CUSTOMER_PAYABLE' AND e.amount=10000
+            """, Integer.class, id));
+    }
+
+    @Test void rejectedOrFailedCustomerWithdrawalReturnsFunds() {
+        long customer = staff + 1;
+        String token = "Bearer customer-" + customer;
+        var body = customerWithdrawal(customer, token);
+        long id = ((Number) customerWithdrawals.create(token, body).get("id")).longValue();
+        operations.reviewWithdrawal("Bearer admin", id, Map.of("status", "REJECTED", "reason", "Rejected by test review"));
+        assertEquals(30000L, customerBalance(customer, "available_balance"));
+        var second = new HashMap<>(body);
+        second.put("requestKey", "second");
+        id = ((Number) customerWithdrawals.create(token, second).get("id")).longValue();
+        operations.reviewWithdrawal("Bearer admin", id, Map.of("status", "APPROVED"));
+        service.dispatch("Bearer admin", id, true);
+        String ref = db.queryForObject("SELECT reference_id FROM withdrawal_payouts WHERE withdrawal_id=?", String.class, id);
+        peer.state(ref, "FAILED");
+        service.refresh("Bearer admin", id);
+        assertEquals("FAILED", customerWithdrawals.list(token).getFirst().get("status"));
+        assertEquals(30000L, customerBalance(customer, "available_balance"));
+        assertEquals(0L, customerBalance(customer, "reserved_balance"));
+    }
+
+    private Map<String,Object> customerWithdrawal(long customer, String token) {
+        db.update("INSERT INTO customer_wallets(customer_id,available_balance) VALUES (?,30000)", customer);
+        var proof = customerWithdrawals.lookup(token, Map.of("bankCode", "970452", "accountNumber", "123456789"));
+        assertEquals("NGUYEN VAN A", proof.get("accountHolder"));
+        return Map.of("amount", 10000L, "bankProofId", proof.get("id"), "requestKey", "customer-request");
+    }
+
+    private long customerBalance(long customer, String column) {
+        return db.queryForObject("SELECT " + column + " FROM customer_wallets WHERE customer_id=?", Long.class, customer);
+    }
     @Test void signatureMatchesIndependentNodeCryptoVector(){assertEquals("845126967bbd50d149baf31ba00360694b3b3226e86a5bde895726483845e197",peer.client.sign(Map.of("referenceId","CMW-test","amount",10000,"description","CM rút tiền & test","toBin","970452","toAccountNumber","123456789")));}
     @Test void processingBankReferenceDoesNotPretendMoneyHasSettledAndLaterSuccessSettlesOnce(){
         service.dispatch("Bearer admin",id,true);

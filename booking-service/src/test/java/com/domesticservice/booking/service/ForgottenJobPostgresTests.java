@@ -3,7 +3,7 @@ import com.domesticservice.booking.repository.support.NativeQueryExecutor;import
 @EnabledIfEnvironmentVariable(named="DISCIPLINE_POSTGRES_VERIFY",matches="true")
 @SpringBootTest(classes=ForgottenJobPostgresTests.Config.class,webEnvironment=SpringBootTest.WebEnvironment.NONE,properties={"spring.datasource.url=jdbc:postgresql://localhost:5549/discipline_booking","spring.datasource.username=postgres","spring.datasource.password=discipline_test_only","spring.jpa.hibernate.ddl-auto=none","spring.flyway.enabled=true"})
 class ForgottenJobPostgresTests {
- @Configuration(proxyBeanMethods=false) @EnableAutoConfiguration @Import({NativeQueryExecutor.class,BookingOperationsSqlRepository.class,BookingWorkflowSqlRepository.class,BookingWorkflowService.class}) static class Config {
+ @Configuration(proxyBeanMethods=false) @EnableAutoConfiguration @Import({NativeQueryExecutor.class,BookingOperationsSqlRepository.class,BookingWorkflowSqlRepository.class,BookingWorkflowService.class,ComplaintMediaService.class}) static class Config {
   @Bean(destroyMethod="stop") Peer peer(ObjectMapper json)throws Exception{return new Peer(json);}
   @Bean BookingOperationsService ops(BookingOperationsSqlRepository repo,ObjectMapper json,Peer p){return new BookingOperationsService(repo,json,p.url(),p.url());}
   @Bean ForgottenJobService jobs(NativeQueryExecutor db,PlatformTransactionManager tx,org.springframework.beans.factory.ObjectProvider<BookingWorkflowService> flow,Peer p){return new ForgottenJobService(db,tx,flow,p.url(),p.url(),"isolated-test-key");}
@@ -15,5 +15,43 @@ class ForgottenJobPostgresTests {
  @Test void enRouteAndStartedJobsAreNotCancelled(){db.update("UPDATE booking_assignments SET execution_status='EN_ROUTE' WHERE id=?",assignment);jobs.scan();assertEquals("CONFIRMED",db.queryForObject("SELECT status FROM bookings WHERE id=?",String.class,booking));}
  @Test void deadlineCannotBeEvadedByLateDeparture(){assertThrows(org.springframework.web.server.ResponseStatusException.class,()->jobs.checkDeparture(db.queryForMap("SELECT * FROM bookings WHERE id=?",booking)));}
  @Test void exactExecutionTimesAreImmutableAndVisibleToOwner(){new org.springframework.transaction.support.TransactionTemplate(manager).executeWithoutResult(s->jobs.record(booking,assignment,201,"EN_ROUTE","STAFF","Started travelling"));assertTrue(flow.history("Bearer customer",booking).stream().anyMatch(r->"EN_ROUTE".equals(r.get("status"))));assertThrows(Exception.class,()->db.update("DELETE FROM staff_execution_events WHERE booking_id=?",booking));assertThrows(org.springframework.web.server.ResponseStatusException.class,()->flow.history("Bearer other",booking));}
- @Test void complaintsEnforceOwnershipAndIdempotency(){var b=Map.<String,Object>of("reason","Isolated complaint","requestKey","complaint-"+booking,"staffId",201);var first=flow.incident("Bearer customer",booking,b);assertEquals(first,flow.incident("Bearer customer",booking,b));assertEquals(1,flow.incidents("Bearer customer",booking).size());assertThrows(org.springframework.web.server.ResponseStatusException.class,()->flow.incident("Bearer other",booking,b));assertThrows(org.springframework.web.server.ResponseStatusException.class,()->flow.incident("Bearer customer",booking,Map.of("reason","wrong staff","requestKey","other-"+booking,"staffId",999)));}
+ @Test void complaintsEnforceOwnershipAndIdempotency(){
+  var body=Map.<String,Object>of("reason","Isolated complaint","requestKey","complaint-"+booking,"staffId",201);
+  var first=flow.incident("Bearer customer",booking,body);
+  assertEquals(first,flow.incident("Bearer customer",booking,body));
+  var incidents=flow.incidents("Bearer customer",booking);
+  assertEquals(1,incidents.size());
+  assertEquals(List.of(),incidents.getFirst().get("attachments"));
+  assertEquals("[]",db.queryForObject("SELECT attachment_urls::text FROM booking_incidents WHERE id=?",String.class,first.get("id")));
+  assertThrows(org.springframework.web.server.ResponseStatusException.class,()->flow.incident("Bearer other",booking,body));
+  assertThrows(org.springframework.web.server.ResponseStatusException.class,()->flow.incident("Bearer customer",booking,Map.of("reason","wrong staff","requestKey","other-"+booking,"staffId",999)));
+ }
+ @Test
+ @EnabledIfEnvironmentVariable(named="COMPLAINT_MEDIA_SMOKE_VIDEO",matches=".+")
+ void attachmentsAreStoredAsCloudinaryLinks() throws Exception {
+  var png = new java.io.ByteArrayOutputStream();
+  javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(64, 48, java.awt.image.BufferedImage.TYPE_INT_RGB), "png", png);
+  var mp4 = java.nio.file.Files.readAllBytes(java.nio.file.Path.of(System.getenv("COMPLAINT_MEDIA_SMOKE_VIDEO")));
+  var files = List.<org.springframework.web.multipart.MultipartFile>of(
+      new org.springframework.mock.web.MockMultipartFile("files", "verify.png", "image/png", png.toByteArray()),
+      new org.springframework.mock.web.MockMultipartFile("files", "verify.mp4", "video/mp4", mp4));
+  var body = Map.<String,Object>of("reason","Isolated attachment verification","requestKey","complaint-media-"+booking);
+  new org.springframework.transaction.support.TransactionTemplate(manager).executeWithoutResult(transaction -> {
+   try {
+    var saved = flow.complaintWithAttachments("Bearer customer",booking,body,files);
+    assertEquals(saved,flow.complaintWithAttachments("Bearer customer",booking,body,files));
+    String raw = db.queryForObject("SELECT attachment_urls::text FROM booking_incidents WHERE id=?",String.class,saved.get("id"));
+    var urls = new ObjectMapper().readTree(raw);
+    assertEquals(2,urls.size());
+    assertTrue(urls.get(0).asString().startsWith("https://res.cloudinary.com/"));
+    assertTrue(urls.get(1).asString().startsWith("https://res.cloudinary.com/"));
+    assertFalse(raw.contains("/s--"));
+    var attachments = (List<?>) flow.incidents("Bearer customer",booking).getFirst().get("attachments");
+    assertEquals(List.of("image","video"),attachments.stream().map(item -> ((ComplaintMediaService.Attachment)item).type()).toList());
+    assertTrue(attachments.stream().allMatch(item -> ((ComplaintMediaService.Attachment)item).url().contains("/s--")));
+   } finally {
+    transaction.setRollbackOnly();
+   }
+  });
+ }
 }

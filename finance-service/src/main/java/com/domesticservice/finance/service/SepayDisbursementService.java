@@ -66,14 +66,11 @@ public class SepayDisbursementService {
         client.source();var bank=snapshot(initial);
         if(!banks.supports(Objects.toString(bank.get("bank_code"),"")))throw conflict("Ngân hàng nhận chưa hỗ trợ QR chuyển khoản.");
         tx.executeWithoutResult(state->{
-            payouts.lockWallet(n(initial,"staff_id"));var w=payouts.lockWithdrawal(id);var old=payouts.find(id);
+            payouts.lockWallet(initial);var w=payouts.lockWithdrawal(id);var old=payouts.find(id);
             if(old!=null){owner(old,admin);return;}
             if(!"APPROVED".equals(w.get("status")))throw conflict("Cần duyệt yêu cầu rút trước khi mở QR.");
             if(n(w,"amount")<limits.minimum() || n(w,"amount")>limits.maximum())throw conflict("Số tiền ngoài hạn mức rút.");
-            var current=payouts.bank(n(w,"bank_account_id"));
-            if(!"VERIFIED".equals(current.get("status")) || current.get("verified_at")==null || Objects.toString(current.get("verification_note"),"").isBlank()
-                || !Objects.equals(current.get("staff_id"),w.get("staff_id")) || !Objects.equals(current.get("bank_code"),bank.get("bank_code"))
-                || !Objects.equals(current.get("account_number"),bank.get("account_number")) || !Objects.equals(current.get("account_holder"),bank.get("account_holder")))
+            if(!payouts.verifiedRecipient(w,bank))
                 throw conflict("Tài khoản thụ hưởng cần được xác minh lại.");
             String ref="CMR"+UUID.randomUUID().toString().replace("-","").substring(0,16).toUpperCase(Locale.ROOT);
             String content=config.tkp()==null || config.tkp().isBlank()?ref:config.tkp()+" "+ref;
@@ -117,7 +114,7 @@ public class SepayDisbursementService {
         if(automatic)refreshInternal(id);
         var initial=withdrawal(id);
         tx.executeWithoutResult(state->{
-            payouts.lockWallet(n(initial,"staff_id"));var w=payouts.lockWithdrawal(id);var original=payouts.find(id);if(original==null)throw conflict("Chưa mở QR chuyển khoản.");
+            payouts.lockWallet(initial);var w=payouts.lockWithdrawal(id);var original=payouts.find(id);if(original==null)throw conflict("Chưa mở QR chuyển khoản.");
             var p=payouts.lock(n(original,"id"));owner(p,admin);
             String ref=manualReference,note=inputNote;
             if(automatic){
@@ -141,7 +138,7 @@ public class SepayDisbursementService {
     }
     public Map<String,Object> refresh(String token,long id) {
         var user=identity.authenticate(token,"STAFF","ADMIN");var w=withdrawal(id);
-        if(!"ADMIN".equals(user.get("role")) && n(w,"staff_id")!=ServiceHttpClient.userId(user))throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Không tìm thấy yêu cầu rút của bạn.");
+        if(!WithdrawalPayoutRepository.ownedBy(w,user))throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Không tìm thấy yêu cầu rút của bạn.");
         refreshInternal(id);var p=payouts.find(id);
         return Map.of("id",id,"status",withdrawal(id).get("status"),"payoutStatus",p.get("status"),"message",p.get("message"));
     }
@@ -157,7 +154,7 @@ public class SepayDisbursementService {
     static boolean hasCode(String text,String code){return java.util.regex.Pattern.compile("(?<![A-Z0-9])"+java.util.regex.Pattern.quote(code)+"(?![A-Z0-9])").matcher(text.toUpperCase(Locale.ROOT)).find();}
     private void reconcile(Map<String,Object> initial,Map<String,Object> original,Map<String,Object> proof,int count) {
         tx.executeWithoutResult(state->{
-            payouts.lockWallet(n(initial,"staff_id"));var w=payouts.lockWithdrawal(n(initial,"id"));var p=payouts.lock(n(original,"id"));
+            payouts.lockWallet(initial);var w=payouts.lockWithdrawal(n(initial,"id"));var p=payouts.lock(n(original,"id"));
             if("PAID".equals(p.get("status")))return;
             boolean valid=count==1 && validProof(p,w,proof);
             String next="REVIEW",message="Dữ liệu tiền ra chưa khớp hoặc có nhiều giao dịch. Giữ tiền để kiểm tra; không chuyển lại.";

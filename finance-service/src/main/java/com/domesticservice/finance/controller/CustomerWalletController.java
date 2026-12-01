@@ -8,7 +8,20 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/api/v1/finance")
 public class CustomerWalletController {
  private final CustomerWalletService wallet; private final CustomerTopupService topups;
- public CustomerWalletController(CustomerWalletService wallet,CustomerTopupService topups){this.wallet=wallet;this.topups=topups;}
+ private final CustomerWithdrawalService withdrawals;
+ public CustomerWalletController(CustomerWalletService wallet,CustomerTopupService topups,CustomerWithdrawalService withdrawals){
+  this.wallet=wallet;this.topups=topups;this.withdrawals=withdrawals;
+ }
+ @GetMapping("/customer/me/withdrawals/options")
+ public Map<String,Object> options(@RequestHeader(value="Authorization",required=false) String token){return withdrawals.options(token);}
+ @PostMapping("/customer/me/withdrawals/lookup")
+ public Map<String,Object> lookup(@RequestHeader(value="Authorization",required=false) String token,@RequestBody Map<String,Object> body){return withdrawals.lookup(token,body);}
+ @GetMapping("/customer/me/withdrawals")
+ public List<Map<String,Object>> withdrawals(@RequestHeader(value="Authorization",required=false) String token){return withdrawals.list(token);}
+ @PostMapping("/customer/me/withdrawals")
+ public Map<String,Object> withdraw(@RequestHeader(value="Authorization",required=false) String token,@RequestBody Map<String,Object> body){return withdrawals.create(token,body);}
+ @PostMapping("/customer/me/withdrawals/{id}/cancel")
+ public Map<String,Object> cancelWithdrawal(@RequestHeader(value="Authorization",required=false) String token,@PathVariable long id){return withdrawals.cancel(token,id);}
  @GetMapping("/customer/me/wallet") public Map<String,Object> wallet(@RequestHeader(value="Authorization",required=false) String token){return wallet.wallet(token);}
  @GetMapping("/customer/me/topups") public List<Map<String,Object>> list(@RequestHeader(value="Authorization",required=false) String token){return topups.list(token,false);}
  @PostMapping("/customer/me/topups") public Map<String,Object> create(@RequestHeader(value="Authorization",required=false) String token,@Valid @RequestBody StaffTopupRequest body){return topups.create(token,body);}

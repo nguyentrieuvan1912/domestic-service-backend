@@ -2,6 +2,7 @@ package com.domesticservice.finance.service;
 
 import com.domesticservice.finance.config.PayoutProperties;
 import com.domesticservice.finance.repository.FinanceOperationsSqlRepository;
+import com.domesticservice.finance.repository.WithdrawalPayoutRepository;
 import com.domesticservice.finance.repository.support.NativeQueryExecutor;
 import com.sun.net.httpserver.HttpServer;
 import java.net.*;
@@ -22,7 +23,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @SpringBootTest(classes=BankAccountReviewPostgresTests.Config.class,webEnvironment=SpringBootTest.WebEnvironment.NONE,
  properties={"spring.datasource.url=${PAYOUT_TEST_URL}","spring.datasource.username=postgres","spring.datasource.password=payout_test_only","spring.jpa.hibernate.ddl-auto=none","spring.flyway.enabled=true"})
 class BankAccountReviewPostgresTests {
- @Configuration(proxyBeanMethods=false) @EnableAutoConfiguration @Import({NativeQueryExecutor.class,FinanceOperationsSqlRepository.class})
+ @Configuration(proxyBeanMethods=false) @EnableAutoConfiguration @Import({NativeQueryExecutor.class,FinanceOperationsSqlRepository.class,WithdrawalPayoutRepository.class})
  static class Config {
   @Bean PayoutProperties limits(){return new PayoutProperties(false,"","","","","","",2000,1000000);}
   @Bean(destroyMethod="stop") IdentityPeer peer(ObjectMapper json)throws Exception{return new IdentityPeer(json);}

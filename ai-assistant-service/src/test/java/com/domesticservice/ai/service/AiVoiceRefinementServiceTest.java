@@ -12,24 +12,43 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class AiVoiceRefinementServiceTest {
+    private static final List<String> SERVICES = List.of("Vệ sinh máy lạnh", "Giặt ủi & Là phẳng quần áo");
+
     @Test
     void acceptsCloseSoundingWordsAndPreservesFactsAndNegation() {
         assertEquals("Tui muốn giặt rèm ở nhà.", AiVoiceRefinementService.accept(
-            "Tui muốn giặc rèm ở nhà.", "Tui muốn giặt rèm ở nhà.").text());
-        assertEquals("Tôi cần nấu ăn.", AiVoiceRefinementService.accept("Tôi cần nâu ăn.", "Tôi cần nấu ăn.").text());
+            "Tui muốn giặc rèm ở nhà.", "Tui muốn giặt rèm ở nhà.", SERVICES).text());
+        assertEquals("Tôi cần nấu ăn.", AiVoiceRefinementService.accept("Tôi cần nâu ăn.", "Tôi cần nấu ăn.", SERVICES).text());
         for (String[] example : new String[][] {
             {"Tôi cần 2 người ngày 12/11.", "Tôi cần 3 người ngày 12/11."},
+            {"Tôi cần 2 người ngày 12/11.", "Tôi cần 2 người ngày 12:11."},
             {"Tôi không cần dọn nhà.", "Tôi cũng cần dọn nhà."},
+            {"Tui hông cần dọn nhà.", "Tui hong cần dọn nhà."},
             {"Chưa cần đặt lịch.", "Chùa cần đặt lịch."},
             {"Nhà có năm người.", "Nhà có nấm người."},
             {"Tôi muốn nấu ăn.", "Tôi muốn lau nhà."},
             {"Đi chợ.", "Tôi muốn đi chợ hộ chiều nay."},
             {"Tôi muốn đặt dịch vụ.", ""}
         }) {
-            var result = AiVoiceRefinementService.accept(example[0], example[1]);
+            var result = AiVoiceRefinementService.accept(example[0], example[1], SERVICES);
             assertFalse(result.corrected());
             assertEquals(example[0], result.text());
         }
+    }
+
+    @Test
+    void acceptsRegionalSpellingAndJoinedSyllablesInCatalogContext() {
+        assertTrue(AiVoiceRefinementService.accept("Tui cần dặc ủi.", "Tui cần giặt ủi.", SERVICES).corrected());
+        assertFalse(AiVoiceRefinementService.accept("Tui cần dặc ủi.", "Tui cần giặt ủi.", List.of()).corrected());
+        assertTrue(AiVoiceRefinementService.accept("Tui cần vệ sinh máylạnh.",
+            "Tui cần vệ sinh máy lạnh.", SERVICES).corrected());
+        assertTrue(AiVoiceRefinementService.accept("Tui cần vệ xinh máylạnh.",
+            "Tui cần vệ sinh máy lạnh.", SERVICES).corrected());
+        assertFalse(AiVoiceRefinementService.accept("Tui cần vệ sinh máylạnh.",
+            "Tui hông cần vệ sinh máy lạnh.", SERVICES).corrected());
+        assertFalse(AiVoiceRefinementService.accept("Đến chỗ máylạnh.", "Đến chỗ máy lạnh.", SERVICES).corrected());
+        assertEquals("Tui hông cần giặt ủi.", AiVoiceRefinementService.accept(
+            "Tui hông cần dặc ủi.", "Tui hông, cần giặt ủi!", SERVICES).text());
     }
 
     @Test

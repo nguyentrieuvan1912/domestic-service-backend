@@ -28,14 +28,20 @@ public class Withdrawal {
     @Column(name = "id", nullable = false)
     private Long id;
 
-    @Column(name = "staff_id", nullable = false)
+    @Column(name = "staff_id")
     private Long staffId;
 
-    @Column(name = "balance_id", nullable = false)
+    @Column(name = "balance_id")
     private Long balanceId;
 
-    @Column(name = "bank_account_id", nullable = false)
+    @Column(name = "bank_account_id")
     private Long bankAccountId;
+
+    @Column(name = "customer_id")
+    private Long customerId;
+
+    @Column(name = "customer_bank_proof_id")
+    private Long customerBankProofId;
 
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "bank_account_snapshot", nullable = false, columnDefinition = "jsonb")
@@ -72,11 +78,11 @@ public class Withdrawal {
     @Column(name = "request_key", nullable = true, length = 160)
     private String requestKey;
 
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumns({ @JoinColumn(name = "bank_account_id", referencedColumnName = "id", insertable = false, updatable = false), @JoinColumn(name = "staff_id", referencedColumnName = "staff_id", insertable = false, updatable = false) })
     private StaffBankAccount bankAccount;
 
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumns({ @JoinColumn(name = "balance_id", referencedColumnName = "id", insertable = false, updatable = false), @JoinColumn(name = "staff_id", referencedColumnName = "staff_id", insertable = false, updatable = false) })
     private StaffBalance balance;
 

@@ -14,15 +14,17 @@ public class BookingIncidentService {
     private final BookingOperationsService ops;
 
     private final BookingIncidentSqlRepository repository;
+    private final ComplaintMediaService complaintMedia;
 
-    public BookingIncidentService(BookingOperationsService ops, BookingIncidentSqlRepository repository) {
+    public BookingIncidentService(BookingOperationsService ops, BookingIncidentSqlRepository repository, ComplaintMediaService complaintMedia) {
         this.ops = ops;
         this.repository = repository;
+        this.complaintMedia = complaintMedia;
     }
 
     public List<Map<String, Object>> list(String token) {
         ops.actor(token, "ADMIN");
-        return repository.listFindBookingIncidents();
+        return repository.listFindBookingIncidents().stream().map(complaintMedia::present).toList();
     }
 
     @Transactional

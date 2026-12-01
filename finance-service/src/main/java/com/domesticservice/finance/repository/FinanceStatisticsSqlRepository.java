@@ -42,7 +42,8 @@ public class FinanceStatisticsSqlRepository {
             FROM payments WHERE status IN ('PAID','PARTIALLY_REFUNDED','REFUNDED') AND paid_at>=? AND paid_at<? ORDER BY paid_at DESC,id DESC
             """,start,end));
         records.addAll(db.queryForList("""
-            SELECT 'PAYOUT' AS kind,id,NULL AS "bookingId",staff_id AS "actorId",amount,status,
+            SELECT 'PAYOUT' AS kind,id,NULL AS "bookingId",COALESCE(staff_id,customer_id) AS "actorId",amount,status,
+              CASE WHEN customer_id IS NULL THEN 'STAFF' ELSE 'CUSTOMER' END AS "actorRole",
               paid_at AS "effectiveAt",'BANK_TRANSFER' AS method,COALESCE(transfer_reference,'') AS reference,'' AS description
             FROM withdrawals WHERE status='PAID' AND paid_at>=? AND paid_at<? ORDER BY paid_at DESC,id DESC
             """,start,end));

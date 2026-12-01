@@ -31,7 +31,7 @@ import static org.junit.jupiter.api.Assertions.*;
  properties={"spring.datasource.url=${EVIDENCE_TEST_URL}","spring.datasource.username=postgres","spring.datasource.password=evidence_test_only","spring.flyway.enabled=true","spring.jpa.hibernate.ddl-auto=none"})
 class JobEvidencePostgresTests {
  @Configuration(proxyBeanMethods=false) @EnableAutoConfiguration
- @Import({NativeQueryExecutor.class,BookingOperationsSqlRepository.class,BookingWorkflowSqlRepository.class,BookingWorkflowService.class,JobEvidenceRepository.class,JobEvidenceService.class,JobEvidenceController.class,BookingChatSqlRepository.class,BookingChatService.class})
+ @Import({NativeQueryExecutor.class,BookingOperationsSqlRepository.class,BookingWorkflowSqlRepository.class,BookingWorkflowService.class,ComplaintMediaService.class,JobEvidenceRepository.class,JobEvidenceService.class,JobEvidenceController.class,BookingChatSqlRepository.class,BookingChatService.class})
  static class Config {
   @Bean(destroyMethod="stop") IdentityPeer peer(ObjectMapper json)throws Exception{return new IdentityPeer(json);}
   @Bean BookingFinanceBridge financeBridge(NativeQueryExecutor db,org.springframework.beans.factory.ObjectProvider<BookingWorkflowService> flow,org.springframework.transaction.PlatformTransactionManager tx,IdentityPeer peer){return new BookingFinanceBridge(db,flow,tx,peer.url(),"settlement-peer-test-only");}
