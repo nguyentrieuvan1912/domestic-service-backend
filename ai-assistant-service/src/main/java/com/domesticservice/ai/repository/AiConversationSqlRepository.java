@@ -22,7 +22,7 @@ public class AiConversationSqlRepository {
     }
 
     public List<Map<String, Object>> ownedFindAiConversationsForUpdate(boolean lock, Object... args) {
-        return db.queryForList("SELECT id FROM ai_conversations WHERE id=? AND customer_id=?" + (lock ? " FOR UPDATE" : ""), args);
+        return db.queryForList("SELECT id FROM ai_conversations WHERE id=? AND customer_id=? AND audience='CUSTOMER'" + (lock ? " FOR UPDATE" : ""), args);
     }
 
     public Long expandedDraftId(long conversation) {
@@ -42,11 +42,28 @@ public class AiConversationSqlRepository {
     }
 
     public List<Map<String, Object>> conversationsFindAiConversations(Object... args) {
-        return db.queryForList("SELECT id,title,status,started_at AS \"startedAt\" FROM ai_conversations WHERE customer_id=? AND status='ACTIVE' ORDER BY id DESC", args);
+        return db.queryForList("SELECT id,title,status,started_at AS \"startedAt\" FROM ai_conversations WHERE customer_id=? AND audience='CUSTOMER' AND status='ACTIVE' ORDER BY id DESC", args);
     }
 
     public <T> T createFindAiConversations(Class<T> type, Object... args) {
         return db.queryForObject("INSERT INTO ai_conversations(customer_id,title) VALUES (?,'Trợ lý dịch vụ') RETURNING id", type, args);
+    }
+
+    public List<Map<String, Object>> adminConversations(long admin) {
+        return db.queryForList("SELECT id FROM ai_conversations WHERE customer_id=? AND audience='ADMIN' AND status='ACTIVE' ORDER BY id DESC", admin);
+    }
+
+    public long createAdminConversation(long admin) {
+        return db.queryForObject("""
+            INSERT INTO ai_conversations(customer_id,title,audience) VALUES (?,'Trợ lý quản trị','ADMIN')
+            ON CONFLICT (customer_id) WHERE audience='ADMIN' AND status='ACTIVE'
+            DO UPDATE SET customer_id=EXCLUDED.customer_id RETURNING id
+            """, Long.class, admin);
+    }
+
+    public boolean ownsAdminConversation(long id, long admin, boolean lock) {
+        return !db.queryForList("SELECT id FROM ai_conversations WHERE id=? AND customer_id=? AND audience='ADMIN' AND status='ACTIVE'"
+            + (lock ? " FOR UPDATE" : ""), id, admin).isEmpty();
     }
 
     public List<Map<String, Object>> messagesFindAiMessages(Object... args) {

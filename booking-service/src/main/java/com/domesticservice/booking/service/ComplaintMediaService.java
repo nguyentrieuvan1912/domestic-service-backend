@@ -30,8 +30,11 @@ import tools.jackson.databind.ObjectMapper;
 public class ComplaintMediaService {
     private static final long MB = 1024L * 1024;
     private static final String FOLDER = "cleanmaster/complaints/";
+    private static final String EVIDENCE_FOLDER = "cleanmaster/job-evidence/";
+    private static final String IMAGE_THUMBNAIL = "c_limit,w_480";
+    private static final String VIDEO_THUMBNAIL = "c_limit,so_0,w_480";
     private static final String MEDIA_HOST = "res.cloudinary.com";
-    private static final Pattern ASSET_PATH = Pattern.compile("(v[0-9]+/)(" + FOLDER + "[0-9a-f]{64}-[0-9a-f]{32})\\.([a-z0-9]+)");
+    private static final Pattern ASSET_PATH = Pattern.compile("(v[0-9]+/)(cleanmaster/(?:complaints|job-evidence)/[0-9a-f]{64}-[0-9a-f]{32})\\.([a-z0-9]+)");
     private static final List<String> IMAGES = List.of("jpg", "jpeg", "png", "webp", "heic", "heif", "avif");
     private static final List<String> VIDEOS = List.of("mp4", "mov", "webm");
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(4)).build();
@@ -55,6 +58,40 @@ public class ComplaintMediaService {
     public record Upload(MultipartFile file, String type, String fingerprint, String publicId) {}
     private record Asset(String type, String version, String publicId, String format) {}
     public record Attachment(String type, String url) {}
+    record StoredUpload(String url, int width, int height) {}
+
+    Upload prepareEvidence(MultipartFile file) {
+        String mime = Objects.toString(file.getContentType(), "");
+        String type = mime.startsWith("image/") ? "image" : mime.startsWith("video/") ? "video" : "";
+        if (type.isEmpty() || file.isEmpty() || file.getSize() >= 10_000_000)
+            throw invalid("Mỗi tệp minh chứng phải là ảnh hoặc video dưới 10 MB.");
+        var hash = digest("SHA-256");
+        try (var stream = new java.security.DigestInputStream(file.getInputStream(), hash)) {
+            stream.transferTo(java.io.OutputStream.nullOutputStream());
+        } catch (IOException e) {
+            throw invalid("Chưa đọc được tệp minh chứng.");
+        }
+        String fingerprint = HexFormat.of().formatHex(hash.digest());
+        return new Upload(file, type, fingerprint, EVIDENCE_FOLDER + fingerprint + "-" + UUID.randomUUID().toString().replace("-", ""));
+    }
+
+    StoredUpload uploadEvidence(Upload file) {
+        if (!cloud.matches("[a-zA-Z0-9_-]+") || key.isBlank() || secret.isBlank())
+            throw unavailable();
+        cleanupOnRollback(new ArrayList<>(List.of(file)));
+        return uploadOne(file);
+    }
+
+    Attachment evidenceAttachment(String url, boolean thumbnail) {
+        var asset = asset(url);
+        if (asset == null || !asset.publicId().startsWith(EVIDENCE_FOLDER)) throw unavailable();
+        return signedAttachment(asset, thumbnail);
+    }
+
+    boolean destroyEvidence(String url) {
+        var asset = asset(url);
+        return asset != null && asset.publicId().startsWith(EVIDENCE_FOLDER) && destroy(asset.type(), asset.publicId());
+    }
 
     public List<Upload> prepare(List<MultipartFile> files, long booking, long user, String requestKey) {
         if (files.isEmpty()) return List.of();
@@ -89,26 +126,33 @@ public class ComplaintMediaService {
     public List<String> upload(List<Upload> files) {
         if (files.isEmpty()) return List.of();
         var attempted = new ArrayList<Upload>();
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override public void afterCompletion(int status) {
-                if (status == STATUS_ROLLED_BACK) attempted.forEach(ComplaintMediaService.this::destroy);
-            }
-        });
+        cleanupOnRollback(attempted);
         var urls = new ArrayList<String>();
         for (var file : files) {
             attempted.add(file);
-            urls.add(uploadOne(file));
+            urls.add(uploadOne(file).url());
         }
         return urls;
     }
 
-    private String uploadOne(Upload file) {
+    private void cleanupOnRollback(List<Upload> attempted) {
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override public void afterCompletion(int status) {
+                if (status == STATUS_ROLLED_BACK) attempted.forEach(file -> destroy(file.type(), file.publicId()));
+            }
+        });
+    }
+
+    private StoredUpload uploadOne(Upload file) {
         var params = new TreeMap<String, String>();
+        boolean evidence = file.publicId().startsWith(EVIDENCE_FOLDER);
         params.put("public_id", file.publicId());
         params.put("type", "authenticated");
         params.put("timestamp", Long.toString(Instant.now().getEpochSecond()));
         params.put("overwrite", "false");
         params.put("allowed_formats", String.join(",", formats(file.type())));
+        if (evidence) params.put("eager", file.type().equals("video")
+            ? VIDEO_THUMBNAIL + "/jpg|vc_h264/mp4" : IMAGE_THUMBNAIL + "/jpg|f_jpg/jpg");
         authenticate(params);
         String boundary = UUID.randomUUID().toString();
         var fields = new StringBuilder();
@@ -124,7 +168,7 @@ public class ComplaintMediaService {
                 catch (IOException e) { throw new UncheckedIOException(e); }
             }),
             HttpRequest.BodyPublishers.ofString("\r\n--" + boundary + "--\r\n"));
-        var request = request(file, "upload").timeout(Duration.ofSeconds(24))
+        var request = request(file.type(), "upload").timeout(Duration.ofSeconds(24))
             .header("Content-Type", "multipart/form-data; boundary=" + boundary).POST(body).build();
         try {
             var response = http.send(request, HttpResponse.BodyHandlers.ofString());
@@ -137,14 +181,15 @@ public class ComplaintMediaService {
             var asset = asset(url);
             long bytes = metadata.path("bytes").asLong();
             double duration = metadata.path("duration").asDouble();
+            int width = metadata.path("width").asInt(), height = metadata.path("height").asInt();
             if (asset == null || !asset.publicId().equals(file.publicId()) || !asset.type().equals(file.type())
                 || !file.type().equals(metadata.path("resource_type").asText())
                 || !"authenticated".equals(metadata.path("type").asText())
                 || !formats(file.type()).contains(asset.format()) || bytes <= 0 || bytes > maxBytes(file.type())
-                || metadata.path("width").asInt() <= 0 || metadata.path("height").asInt() <= 0
-                || file.type().equals("video") && (!Double.isFinite(duration) || duration <= 0 || duration > 120))
-                throw invalid("Tệp không hợp lệ. Video cần có hình và dài tối đa 2 phút.");
-            return url;
+                || width <= 0 || height <= 0 || evidence && bytes >= 10_000_000
+                || file.type().equals("video") && (!Double.isFinite(duration) || duration <= 0 || !evidence && duration > 120))
+                throw invalid(evidence ? "Không đọc được ảnh hoặc video minh chứng." : "Tệp không hợp lệ. Video cần có hình và dài tối đa 2 phút.");
+            return new StoredUpload(url, width, height);
         } catch (IOException | UncheckedIOException | tools.jackson.core.JacksonException e) {
             throw unavailable();
         } catch (InterruptedException e) {
@@ -153,33 +198,36 @@ public class ComplaintMediaService {
         }
     }
 
-    private void destroy(Upload file) {
+    private boolean destroy(String type, String publicId) {
         var params = new TreeMap<String, String>();
-        params.put("public_id", file.publicId());
+        params.put("public_id", publicId);
         params.put("type", "authenticated");
+        if (publicId.startsWith(EVIDENCE_FOLDER)) params.put("invalidate", "true");
         params.put("timestamp", Long.toString(Instant.now().getEpochSecond()));
         authenticate(params);
         String body = params.entrySet().stream().map(entry -> entry.getKey() + "="
             + URLEncoder.encode(entry.getValue(), StandardCharsets.UTF_8)).collect(Collectors.joining("&"));
         try {
-            var response = http.send(request(file, "destroy").timeout(Duration.ofSeconds(4))
+            var response = http.send(request(type, "destroy").timeout(Duration.ofSeconds(4))
                 .header("Content-Type", "application/x-www-form-urlencoded")
-                .POST(HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.discarding());
-            if (response.statusCode() != 200) warnCleanup();
-        } catch (IOException e) {
+                .POST(HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() == 200 && List.of("ok", "not found").contains(json.readTree(response.body()).path("result").asText())) return true;
+            warnCleanup();
+        } catch (IOException | tools.jackson.core.JacksonException e) {
             warnCleanup();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             warnCleanup();
         }
+        return false;
     }
 
     private void warnCleanup() {
-        LoggerFactory.getLogger(ComplaintMediaService.class).warn("Cloudinary complaint attachment cleanup failed");
+        LoggerFactory.getLogger(ComplaintMediaService.class).warn("Cloudinary attachment cleanup failed");
     }
 
-    private HttpRequest.Builder request(Upload file, String action) {
-        return HttpRequest.newBuilder(URI.create("https://api.cloudinary.com/v1_1/" + cloud + "/" + file.type() + "/" + action));
+    private HttpRequest.Builder request(String type, String action) {
+        return HttpRequest.newBuilder(URI.create("https://api.cloudinary.com/v1_1/" + cloud + "/" + type + "/" + action));
     }
 
     private void authenticate(TreeMap<String, String> params) {
@@ -206,15 +254,17 @@ public class ComplaintMediaService {
     public Map<String, Object> present(Map<String, Object> row) {
         var result = new LinkedHashMap<>(row);
         var links = storedUrls(result.remove("attachmentJson")).stream().map(this::asset).filter(Objects::nonNull)
-            .map(this::signedAttachment).toList();
+            .map(asset -> signedAttachment(asset, false)).toList();
         result.put("attachments", links);
         return result;
     }
 
-    private Attachment signedAttachment(Asset asset) {
+    private Attachment signedAttachment(Asset asset, boolean thumbnail) {
         boolean video = asset.type().equals("video");
-        String transformation = video ? "vc_h264/" : "";
-        String extension = video ? "mp4" : List.of("heic", "heif").contains(asset.format()) ? "jpg" : asset.format();
+        boolean heif = List.of("heic", "heif").contains(asset.format());
+        String transformation = thumbnail ? (video ? VIDEO_THUMBNAIL : IMAGE_THUMBNAIL) + "/"
+            : video ? "vc_h264/" : heif && asset.publicId().startsWith(EVIDENCE_FOLDER) ? "f_jpg/" : "";
+        String extension = thumbnail || heif ? "jpg" : video ? "mp4" : asset.format();
         String path = transformation + asset.version() + asset.publicId() + "." + extension;
         String signature = Base64.getUrlEncoder().withoutPadding()
             .encodeToString(digest("SHA-256").digest((path + secret).getBytes(StandardCharsets.UTF_8))).substring(0, 8);

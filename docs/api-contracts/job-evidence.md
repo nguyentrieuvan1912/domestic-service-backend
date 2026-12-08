@@ -1,6 +1,6 @@
-# Job photo evidence / completion acceptance
+# Job evidence and completion acceptance
 
-Booking owns the evidence records, image bytes and related conversation messages. Finance and Identity databases are not queried directly. This feature uses real database storage and does not require a new media provider or public image URLs.
+Booking owns evidence metadata, assignment access, and the related chat messages. New multipart uploads store the media in the existing Cloudinary account as authenticated assets. PostgreSQL stores metadata, the asset reference, and its chat message. Previously uploaded photo bytes remain readable from PostgreSQL.
 
 ## Authenticated routes
 
@@ -8,27 +8,25 @@ All paths are under `/api/v1/booking/bookings/{bookingId}/evidence` and require 
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | base path | List metadata plus JPEG thumbnail data URLs |
-| POST | base path | Assigned STAFF uploads `{stage:"BEFORE"\|"AFTER",requestKey,imageBase64}` |
-| GET | `/{id}/original` | `{dataUrl,sha256}` of the stored original, private/no-store |
-| GET | `/{id}/image` | Original image bytes, private/no-store |
+| GET | base path | List visible evidence and thumbnail URLs |
+| POST | base path | STAFF uploads one multipart part `file`, with `stage` (`BEFORE` or `AFTER`) and `requestKey`. Mobile sends one request per selected file. |
+| POST | base path | Legacy JSON `{stage,requestKey,imageBase64}` for existing app versions |
+| GET | `/{id}/original` | Returns `type,sha256` with signed cloud `url` or legacy image `dataUrl`, private/no-store |
+| GET | `/{id}/image` | Legacy original bytes or a redirect to the signed Cloudinary media |
+| DELETE | `/{id}` | Owning STAFF withdraws the file before completion, HTTP 204 |
 
-IDs are numeric. List fields: `id,bookingId,assignmentId,staffId,stage,mimeType,sha256,width,height,messageId,createdAt,thumbnailUrl`. Staff sees their own evidence, the owning customer and admin can see all evidence for that booking. Other accounts cannot list or fetch original images.
+List fields are `id,bookingId,assignmentId,staffId,stage,mimeType,sha256,width,height,messageId,createdAt,thumbnailUrl`. Staff sees their own evidence. The owning customer and admin can read all visible evidence for the booking. Chat retains its existing message type and exposes `evidenceId,evidenceBookingId,evidenceStage,evidenceMimeType`.
 
-Only JPEG/PNG images up to 2 MiB and 16 million pixels are accepted; image bytes are decoded and validated server-side. The base64 field contains raw encoded file bytes, without a data URL prefix. Request keys are 1–120 alphanumeric/underscore/hyphen characters. Each staff assignment allows at most five BEFORE and five AFTER images, leaving capacity for both stages. Identical image bytes cannot be submitted twice by the same staff for the same booking. Reusing a request key with different data or stage returns 409; retrying an identical request returns the original saved result, including after completion.
+The multipart limit is strictly below 10,000,000 bytes per image or video. Cloudinary validates image and video media. The legacy JSON route keeps the original JPEG/PNG 2 MiB and five-files-per-stage limits. Request keys use 1–120 alphanumeric characters, underscores or hyphens. The same bytes cannot appear twice in active evidence for one booking and staff member. An identical request can be retried with the same key while the record is visible.
 
-## Lifecycle and transaction guarantees
+## Lifecycle
 
-The staff arrival action reminds them to capture the scene before and after work. BEFORE uploads are accepted in EN_ROUTE or IN_PROGRESS; AFTER requires IN_PROGRESS. The staff must preview and submit images; selecting a local file alone does not count as saved evidence.
+BEFORE uploads are accepted when the worker is en route or in progress. AFTER uploads require the worker to be in progress. Upload, withdrawal and completion coordinate through the same staff and booking locks. A successful upload commits evidence metadata, history and the chat message after Cloudinary accepts the file. If the transaction rolls back, Booking attempts to remove the uploaded asset.
 
-An upload locks staff, booking, assignment and its conversation in the established workflow order. Image bytes, immutable evidence metadata, the IMAGE chat message and outbox notification commit together. The server resolves the conversation from booking + assigned staff; the client cannot choose another conversation. The response returns `saved:true,id,messageId,conversationId` only after the transaction succeeds. Image messages include `evidenceId,evidenceBookingId,evidenceStage`; existing text message fields and customer deletion cutoffs are unchanged.
+The assigned worker can remove either type while the assignment and booking are editable. The gallery and chat lose access immediately upon commit. The cloud removal worker retries the Cloudinary deletion and requests CDN invalidation. A withdrawal leaves an audit record and updates the chat to show that the attachment was removed. Completed assignments retain read-only evidence, even if a customer deletes their chat history.
 
-Completion requires at least one BEFORE and one AFTER image belonging to the exact staff assignment. This is checked in the progress service and a PostgreSQL trigger. Each worker in a multi-staff booking needs their own evidence; another worker's photos do not satisfy the requirement. Existing already-completed historical assignments are not retroactively changed. Uploading new evidence to an ended booking is rejected, but original evidence remains readable by its authorized participants/admin.
+Completion still requires at least one active item of either media type per stage for each worker. This is enforced by the workflow service and the PostgreSQL trigger. Migration V22 adds cloud references and the withdrawal lifecycle.
 
-Evidence rows reject UPDATE and DELETE. Originals are retained in `booking_job_evidence`; deleting a customer's chat history only advances that customer's message visibility cutoff and does not remove the evidence or admin audit. Every saved photo adds a timestamped booking history entry referencing its evidence ID, actor and stage. Metadata includes SHA-256 of uploaded bytes; the system records upload time, not a verified camera capture time. Photo content still needs human review when resolving disputes.
+## Verification
 
-## UI / verification
-
-Mobile staff job detail has separate BEFORE/AFTER capture, library, preview and submit controls. Chat displays thumbnails and can open authorized originals, including after service completion. Admin booking detail has a grouped evidence gallery showing staff ID, upload time, original image, assignment/message references and checksum for investigation.
-
-Migration: Booking V13. `JobEvidencePostgresTests` uses disposable PostgreSQL with `EVIDENCE_POSTGRES_VERIFY=true` and `EVIDENCE_TEST_URL` (test-only postgres password in annotation). It verifies actual HTTP upload/read, ownership, image validation, atomic chat creation, completion gating, retry/concurrency deduplication, immutable retention, multi-worker isolation and chat deletion survival. Runtime services never use test fixtures.
+`JobEvidencePostgresTests` uses disposable PostgreSQL with `EVIDENCE_POSTGRES_VERIFY=true` and `EVIDENCE_TEST_URL`. Set `EVIDENCE_CLOUD_TEST_VIDEO` to a small MP4 and supply the configured Cloudinary environment variables to exercise real image and video upload, signed viewing and cloud deletion. Test media uses an isolated booking and is removed at the end.

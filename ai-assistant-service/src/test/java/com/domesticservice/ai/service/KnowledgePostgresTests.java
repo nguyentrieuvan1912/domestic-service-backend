@@ -16,6 +16,7 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -39,6 +40,7 @@ import static org.junit.jupiter.api.Assertions.*;
     "OLLAMA_BASE_URL=http://127.0.0.1:11434", "ai.knowledge.indexer.enabled=false"
 })
 class KnowledgePostgresTests {
+    private static final AtomicInteger BOOKING_LOOKUPS = new AtomicInteger();
     private static final HttpServer IDENTITY = identity();
     @Autowired KnowledgeDocuments documents;
     @Autowired KnowledgeIndexWorker worker;
@@ -54,6 +56,8 @@ class KnowledgePostgresTests {
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
         registry.add("clients.identity.base-url", () -> "http://127.0.0.1:" + IDENTITY.getAddress().getPort());
+        registry.add("clients.booking.base-url", () -> "http://127.0.0.1:" + IDENTITY.getAddress().getPort());
+        registry.add("clients.finance.base-url", () -> "http://127.0.0.1:" + IDENTITY.getAddress().getPort());
     }
     @AfterAll static void closePeer() { IDENTITY.stop(0); }
     @AfterEach void hideTestDocuments() {
@@ -90,6 +94,89 @@ class KnowledgePostgresTests {
         assertFalse(knowledge.areCurrent(source));
         assertFalse(knowledge.find("Chuẩn bị thú cưng dây dắt").stream().anyMatch(article -> article.documentId() == id));
         assertEquals(3, documents.history(ADMIN, id).size());
+    }
+
+    @Test
+    void adminAssistantFindsApprovedGuidesAndPersistsOwnedTurns() throws Exception {
+        String root = "http://127.0.0.1:" + port + "/api/v1/ai-assistant/admin/conversations";
+        var created = post(root, Map.of());
+        assertEquals(201, created.statusCode(), created.body());
+        long id = json.readTree(created.body()).path("id").asLong();
+        assertEquals(id, json.readTree(post(root, Map.of()).body()).path("id").asLong());
+        String messages = root + "/" + id + "/messages";
+
+        var cases = Map.of(
+            "Bạn ơi, cho mình hỏi muốn duyệt yêu cầu rút tiền thì vào mục nào vậy?", "/admin/transactions?section=withdrawals",
+            "chi minh cach xuat bao cao excel o dau voi nha", "/admin/analytics",
+            "Làm ơn chỉ mình cách cấp tài khoản nhân viên với", "/admin/candidates",
+            "Mình muốn xem sự cố đơn đặt dịch vụ thì làm sao?", "/admin/bookings#booking-incidents",
+            "Cho em hỏi duyệt ghi sổ khoản thưởng giúp em ở đâu?", "/admin/transactions?section=withdrawals",
+            "Hướng dẫn cập nhật phường xã hoạt động cho nhân viên", "/admin/staff",
+            "Cho tôi hỏi xử lý báo cáo bình luận ở đâu vậy?", "/admin/reviews",
+            "Làm thế nào để tạo mã giảm giá?", "/admin/promotions");
+        for (var entry : cases.entrySet()) {
+            var question = new AdminAssistant.Question(entry.getKey(), UUID.randomUUID().toString());
+            var first = post(messages, question);
+            assertEquals(200, first.statusCode(), first.body());
+            var assistant = json.readTree(first.body()).path("messages").get(1);
+            assertEquals(entry.getValue(), assistant.path("suggestions").get(0).path("path").asText(), entry.getKey());
+            assertEquals(json.readTree(first.body()), json.readTree(post(messages, question).body()));
+            assertEquals(409, post(messages, new AdminAssistant.Question("Nội dung khác", question.clientKey())).statusCode());
+        }
+        var multi = post(messages, new AdminAssistant.Question("Duyệt rút tiền và xuất báo cáo Excel ở đâu?", "multi-guide"));
+        assertEquals(2, json.readTree(multi.body()).path("messages").get(1).path("suggestions").size(), multi.body());
+        var unknown = post(messages, new AdminAssistant.Question("Bạn ơi, cho mình hỏi về sao Diêm Vương với nha", "unknown-guide"));
+        assertTrue(json.readTree(unknown.body()).path("messages").get(1).path("suggestions").isEmpty(), unknown.body());
+
+        var history = http.send(HttpRequest.newBuilder(URI.create(messages)).header("Authorization", ADMIN).GET().build(),
+            HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, history.statusCode(), history.body());
+        assertEquals(20, json.readTree(history.body()).size());
+        var denied = http.send(HttpRequest.newBuilder(URI.create(messages)).header("Authorization", "Bearer customer").GET().build(),
+            HttpResponse.BodyHandlers.ofString());
+        assertEquals(403, denied.statusCode());
+        var otherAdmin = http.send(HttpRequest.newBuilder(URI.create(messages)).header("Authorization", "Bearer another-admin").GET().build(),
+            HttpResponse.BodyHandlers.ofString());
+        assertEquals(404, otherAdmin.statusCode());
+        var customerHistory = http.send(HttpRequest.newBuilder(URI.create(messages.replace("/admin/conversations", "/conversations")))
+            .header("Authorization", "Bearer customer").GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(404, customerHistory.statusCode());
+        var cleared = http.send(HttpRequest.newBuilder(URI.create(root + "/" + id)).header("Authorization", ADMIN).DELETE().build(),
+            HttpResponse.BodyHandlers.ofString());
+        assertEquals(204, cleared.statusCode());
+        assertEquals(0, db.queryForObject("SELECT count(*) FROM ai_messages WHERE conversation_id=?", Integer.class, id));
+    }
+
+    @Test
+    void adminAssistantReadsLiveDataWithPeriodAndStatusFilters() throws Exception {
+        String root = "http://127.0.0.1:" + port + "/api/v1/ai-assistant/admin/conversations";
+        long id = json.readTree(post(root, Map.of()).body()).path("id").asLong();
+        String messages = root + "/" + id + "/messages";
+        BOOKING_LOOKUPS.set(0);
+        var lookup = new AdminAssistant.Question("Bạn ơi, đơn #42 đang ở trạng thái nào vậy?", "live-1");
+        assertTrue(replyText(post(messages, lookup)).contains("IN_PROGRESS"));
+        assertTrue(replyText(post(messages, lookup)).contains("IN_PROGRESS"));
+        var updated = replyText(post(messages, new AdminAssistant.Question(lookup.content(), "live-2")));
+        assertTrue(updated.contains("COMPLETED"));
+        assertFalse(updated.contains("hidden@example.com"));
+        assertEquals(2, BOOKING_LOOKUPS.get());
+        var revenue = replyText(post(messages, new AdminAssistant.Question("doanh thu thang 11 nam 2026 la bao nhieu", "live-3")));
+        assertTrue(revenue.contains("123.456 ₫"), revenue);
+        assertFalse(revenue.contains("987.654"), revenue);
+        var pending = replyText(post(messages, new AdminAssistant.Question("Có bao nhiêu yêu cầu rút tiền chờ duyệt?", "live-4")));
+        assertTrue(pending.contains("Số bản ghi phù hợp: 1."), pending);
+        var guidance = replyText(post(messages, new AdminAssistant.Question("Duyệt rút tiền ở đâu?", "live-5")));
+        assertTrue(guidance.contains("Vào Tài chính & Giao dịch"), guidance);
+        var unavailable = replyText(post(messages, new AdminAssistant.Question("Cho mình xem đơn #43", "live-6")));
+        assertTrue(unavailable.contains("Chưa tải được dữ liệu"), unavailable);
+        var cleared = http.send(HttpRequest.newBuilder(URI.create(root + "/" + id)).header("Authorization", ADMIN).DELETE().build(),
+            HttpResponse.BodyHandlers.ofString());
+        assertEquals(204, cleared.statusCode());
+    }
+
+    private String replyText(HttpResponse<String> response) {
+        assertEquals(200, response.statusCode(), response.body());
+        return json.readTree(response.body()).path("messages").get(1).path("content").asText();
     }
 
     @Test
@@ -234,14 +321,45 @@ class KnowledgePostgresTests {
         try {
             var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             server.createContext("/api/v1/identity/auth/me", exchange -> {
-                String role = "Bearer rag-admin".equals(exchange.getRequestHeaders().getFirst("Authorization")) ? "ADMIN" : "CUSTOMER";
-                byte[] body = ("{\"id\":11,\"role\":\"" + role + "\"}").getBytes(StandardCharsets.UTF_8);
+                String token = exchange.getRequestHeaders().getFirst("Authorization");
+                boolean anotherAdmin = "Bearer another-admin".equals(token);
+                String role = "Bearer rag-admin".equals(token) || anotherAdmin ? "ADMIN" : "CUSTOMER";
+                byte[] body = ("{\"id\":" + (anotherAdmin ? 12 : 11) + ",\"role\":\"" + role + "\"}").getBytes(StandardCharsets.UTF_8);
                 exchange.getResponseHeaders().set("Content-Type", "application/json");
                 exchange.sendResponseHeaders(200, body.length);
                 try (var output = exchange.getResponseBody()) { output.write(body); }
             });
+            server.createContext("/api/v1/booking/bookings/42", exchange -> {
+                String status = BOOKING_LOOKUPS.incrementAndGet() == 1 ? "IN_PROGRESS" : "COMPLETED";
+                adminSource(exchange, """
+                    {"id":42,"bookingCode":"BK-TEST42","status":"%s","paymentStatus":"PAID","totalAmount":250000,"email":"hidden@example.com"}
+                    """.formatted(status));
+            });
+            server.createContext("/api/v1/booking/bookings/43", exchange -> {
+                exchange.sendResponseHeaders(503, -1);
+                exchange.close();
+            });
+            server.createContext("/api/v1/finance/admin/statistics/details", exchange -> adminSource(exchange, """
+                [{"kind":"REVENUE","amount":123456,"effectiveAt":"2026-10-31T18:00:00Z"},
+                 {"kind":"REVENUE","amount":987654,"effectiveAt":"2026-11-30T18:00:00Z"}]
+                """));
+            server.createContext("/api/v1/finance/admin/withdrawals", exchange -> adminSource(exchange, """
+                [{"id":1,"status":"PENDING","amount":40000},{"id":2,"status":"APPROVED","amount":20000}]
+                """));
             server.start();
             return server;
         } catch (java.io.IOException failure) { throw new IllegalStateException(failure); }
+    }
+
+    private static void adminSource(com.sun.net.httpserver.HttpExchange exchange, String json) throws java.io.IOException {
+        if (!ADMIN.equals(exchange.getRequestHeaders().getFirst("Authorization")) || !"GET".equals(exchange.getRequestMethod())) {
+            exchange.sendResponseHeaders(403, -1);
+            exchange.close();
+            return;
+        }
+        byte[] body = json.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", "application/json");
+        exchange.sendResponseHeaders(200, body.length);
+        try (var output = exchange.getResponseBody()) { output.write(body); }
     }
 }

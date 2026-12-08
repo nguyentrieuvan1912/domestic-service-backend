@@ -132,6 +132,60 @@ class BookingClaimPostgresTests {
     @Autowired BookingCreationSqlRepository creationRepository;
     @Autowired StaffResponseSqlRepository responseRepository;
 
+    @Test void selectedStaffCancellationClosesBookingsAndEnforcesMonthlyLimitAcrossConcurrentRequests() throws Exception {
+        long waiting = invitation();
+        String token = "Bearer " + seed;
+        var health = Map.<String, Object>of("reasonCode", "HEALTH");
+        var custom = Map.<String, Object>of("reasonCode", "OTHER", "reason", "  Sự cố cần xử lý gấp  ");
+        assertEquals(404, assertThrows(ResponseStatusException.class, () ->
+            workflow.cancelSelectedBooking("Bearer " + (seed + 1), waiting, health)).getStatusCode().value());
+        assertEquals(400, assertThrows(ResponseStatusException.class, () ->
+            workflow.cancelSelectedBooking(token, waiting, Map.of("reasonCode", "OTHER"))).getStatusCode().value());
+        assertEquals("CANCELLED", workflow.cancelSelectedBooking(token, waiting, custom).get("status"));
+        assertEquals("Sự cố cần xử lý gấp", workflow.cancelSelectedBooking(token, waiting, health).get("cancellationReason"));
+        var record = db.queryForMap("SELECT status,staff_wait_state,cancelled_by,cancelled_by_type,cancel_reason FROM bookings WHERE id=?", waiting);
+        assertEquals(Map.of("status", "CANCELLED", "staff_wait_state", "CLOSED", "cancelled_by", seed,
+            "cancelled_by_type", "STAFF", "cancel_reason", "Sự cố cần xử lý gấp"), record);
+        assertEquals(1, db.queryForObject("SELECT count(*) FROM outbox_events WHERE aggregate_id=? AND event_type='CANCELLED'", Integer.class, waiting));
+        assertTrue(workflow.assignments(token).stream().anyMatch(a -> Objects.equals(a.get("id"), waiting)));
+
+        long accepted = invitation();
+        assertEquals("ACCEPTED", workflow.claim(token, accepted).get("status"));
+        assertEquals(true, workflow.progress(token, accepted, Map.of("status", "EN_ROUTE")).get("canCancelSelectedBooking"));
+        workflow.progress(token, accepted, Map.of("status", "CANCELLED", "reasonCode", "TRANSPORT"));
+        assertEquals("CANCELLED", db.queryForObject("SELECT status FROM staff_reservations WHERE booking_id=?", String.class, accepted));
+        assertEquals("CLOSED", db.queryForObject("SELECT status FROM conversations WHERE booking_id=?", String.class, accepted));
+        long third = invitation(), fourth = invitation(), previous = booking(1);
+        db.update("""
+            UPDATE bookings SET booking_mode='MODE_A',status='CANCELLED',cancelled_by=?,cancelled_by_type='STAFF',cancelled_at=?
+            WHERE id=?
+            """, seed, LocalDate.now(BookingOperationsService.ZONE).withDayOfMonth(1)
+                .atStartOfDay(BookingOperationsService.ZONE).toOffsetDateTime().minusSeconds(1), previous);
+        assertEquals(2, workflow.staffCancellationPolicy(token).get("used"));
+        var results = race(List.of(() -> cancelWithinLimit(token, third, health), () -> cancelWithinLimit(token, fourth, health)));
+        assertEquals(1, results.stream().filter(Boolean::booleanValue).count());
+        assertEquals(3, workflow.staffCancellationPolicy(token).get("used"));
+        assertEquals(0, workflow.staffCancellationPolicy("Bearer " + (seed + 1)).get("used"));
+    }
+
+    private long invitation() {
+        long id = booking(1);
+        db.update("UPDATE bookings SET booking_mode='MODE_A',status='STAFF_ASSIGNED',staff_wait_state='WAITING',staff_response_deadline=now()+interval '5 minutes' WHERE id=?", id);
+        db.update("INSERT INTO booking_assignments(booking_id,staff_id,status) VALUES (?,?,'ASSIGNED')", id, seed);
+        return id;
+    }
+
+    private boolean cancelWithinLimit(String token, long id, Map<String, Object> reason) {
+        try {
+            workflow.cancelSelectedBooking(token, id, reason);
+            return true;
+        } catch (ResponseStatusException failure) {
+            assertEquals(409, failure.getStatusCode().value());
+            assertTrue(failure.getReason().contains("3 lượt"));
+            return false;
+        }
+    }
+
     @Test void initialAndRenewedInvitationWindowsAreFiveMinutes() {
         long id=booking(1);
         db.update("UPDATE bookings SET booking_mode='MODE_A' WHERE id=?",id);
@@ -221,6 +275,75 @@ class BookingClaimPostgresTests {
         db.update("UPDATE staff_schedule_settings SET match_notifications=false WHERE staff_id=?", seed + 1);
         assertFalse(matchingNotifications.valid(offered, start.toString(), seed + 1));
         assertFalse(matchingNotifications.valid(offered, start.plusSeconds(60).toString(), seed + 2));
+    }
+
+    @Test void directBookingNotifiesOnlyTheInvitedStaffWhileTheInvitationIsOpen() {
+        long job = booking(1), customer = seed + 10;
+        db.update("""
+            UPDATE bookings SET customer_id=?, booking_mode='MODE_A', status='STAFF_ASSIGNED',
+                staff_wait_state='WAITING', staff_wait_round=1, staff_response_deadline=now()+interval '5 minutes'
+            WHERE id=?
+            """, customer, job);
+        db.update("INSERT INTO booking_assignments(booking_id,staff_id,status) VALUES (?,?,'ASSIGNED')", job, seed);
+        db.update("""
+            INSERT INTO outbox_events(aggregate_type,aggregate_id,event_type,payload)
+            VALUES ('BOOKING',?,'STAFF_ASSIGNED','{"status":"STAFF_ASSIGNED","oldStatus":"PENDING"}')
+            """, job);
+
+        var dispatcher = new BookingEventDispatcher(dispatcherRepository, json, matchingNotifications, dispatch, manager,
+            identity.url(), "verify-only");
+        dispatcher.dispatch();
+        dispatcher.dispatch();
+
+        assertEquals(2, identity.notifications.size());
+        var offer = json.readTree(identity.notifications.getFirst());
+        var confirmation = json.readTree(identity.notifications.getLast());
+        assertEquals("NEW_JOB_AVAILABLE", offer.path("type").asText());
+        assertEquals(List.of(seed), offer.path("userIds").valueStream().map(node -> node.asLong()).toList());
+        assertEquals("BOOKING_CREATED", confirmation.path("type").asText());
+        assertEquals(List.of(customer), confirmation.path("userIds").valueStream().map(node -> node.asLong()).toList());
+        var data = offer.path("data");
+        assertTrue(data.path("directInvitation").asBoolean());
+        assertEquals(job, data.path("bookingId").asLong());
+        String deadline = data.path("expiresAt").asText();
+        assertEquals(List.of(seed), matchingNotifications.pendingInvitationStaff(job, start.toString(), deadline));
+        db.update("UPDATE booking_assignments SET status='CANCELLED' WHERE booking_id=?", job);
+        assertTrue(matchingNotifications.pendingInvitationStaff(job, start.toString(), deadline).isEmpty());
+
+        db.update("UPDATE bookings SET status='CANCELLED' WHERE id=?", job);
+        var beforeRenewal = db.queryForMap("SELECT * FROM bookings WHERE id=?", job);
+        db.update("UPDATE booking_assignments SET status='ASSIGNED' WHERE booking_id=?", job);
+        responseRepository.decideUpdateBookings2(job);
+        workflow.transition(beforeRenewal, "STAFF_ASSIGNED", customer, "CUSTOMER", "Khách hàng xác nhận chờ thêm.");
+        dispatcher.dispatch();
+
+        assertEquals(4, identity.notifications.size());
+        var renewal = json.readTree(identity.notifications.get(2));
+        assertEquals("NEW_JOB_AVAILABLE", renewal.path("type").asText());
+        assertEquals(List.of(seed), renewal.path("userIds").valueStream().map(node -> node.asLong()).toList());
+        assertNotEquals(offer.path("eventKey"), renewal.path("eventKey"));
+        assertNotEquals(deadline, renewal.path("data").path("expiresAt").asText());
+        assertTrue(matchingNotifications.pendingInvitationStaff(job, start.toString(), deadline).isEmpty());
+    }
+
+    @Test void acceptingDepartingAndStartingCreateSeparateNotifications() {
+        long job = booking(1), customer = seed + 10;
+        db.update("UPDATE bookings SET customer_id=? WHERE id=?", customer, job);
+        publishDirectory();
+        assertTrue(claim(seed, job));
+        workflow.progress("Bearer " + seed, job, Map.of("status", "EN_ROUTE"));
+        workflow.progress("Bearer " + seed, job, Map.of("status", "IN_PROGRESS"));
+
+        var dispatcher = new BookingEventDispatcher(dispatcherRepository, json, matchingNotifications, dispatch, manager,
+            identity.url(), "verify-only");
+        dispatcher.dispatch();
+        dispatcher.dispatch();
+
+        var events = identity.notifications.stream().map(json::readTree).toList();
+        assertEquals(List.of("STAFF_ACCEPTED", "STAFF_EN_ROUTE", "SERVICE_IN_PROGRESS"),
+            events.stream().map(event -> event.path("type").asText()).toList());
+        assertEquals(List.of(customer), events.get(1).path("userIds").valueStream().map(node -> node.asLong()).toList());
+        assertEquals(job, events.get(1).path("data").path("bookingId").asLong());
     }
 
     private void publishDirectory() {

@@ -17,6 +17,7 @@ import com.domesticservice.booking.repository.BookingEventDispatcherSqlRepositor
 @Component
 @EnableScheduling
 public class BookingEventDispatcher {
+    static final String POSITION_ACCEPTED_REASON = "Nhân viên đã nhận một vị trí, tiếp tục tìm nhân viên.";
 
     private final BookingEventDispatcherSqlRepository repository;
 
@@ -43,7 +44,7 @@ public class BookingEventDispatcher {
         tx = new TransactionTemplate(manager);
     }
 
-    @Scheduled(fixedDelay = 5000, initialDelay = 10000)
+    @Scheduled(fixedDelay = 1000, initialDelay = 2000)
     public void dispatch() {
         if (key.isBlank())
             return;
@@ -80,7 +81,36 @@ public class BookingEventDispatcher {
                         repository.dispatchUpdateOutboxEvents2(id);
                         return;
                     }
+                    if ("INCIDENT_CUSTOMER_MESSAGE".equals(event.get("event_type"))) {
+                        identity.internalEvent(key, Map.of(
+                            "eventKey", "incident-customer-message:" + id,
+                            "userIds", List.of(b.get("customer_id")),
+                            "type", "SYSTEM",
+                            "title", "CleanMaster nhắn về sự cố đơn " + b.get("booking_code"),
+                            "content", payload.get("content"),
+                            "referenceId", b.get("id"),
+                            "data", Map.of("bookingId", b.get("id"), "incidentId", payload.get("incidentId"))));
+                        repository.dispatchUpdateOutboxEvents2(id);
+                        return;
+                    }
                     String state = Objects.toString(payload.get("status"), Objects.toString(event.get("event_type"))), code = Objects.toString(b.get("booking_code"));
+                    String activity = switch (state) {
+                        case "STAFF_EN_ROUTE" -> "Nhân viên đang di chuyển đến địa chỉ làm việc";
+                        case "STAFF_PART_COMPLETED" -> "Một nhân viên đã hoàn thành phần việc";
+                        case "REVIEW_RECEIVED" -> "Khách hàng đã gửi đánh giá mới";
+                        case "INCIDENT_RESOLVED" -> "Báo cáo sự cố đã được xử lý";
+                        case "INCIDENT_REOPENED" -> "Báo cáo sự cố đang được xem xét lại";
+                        case "PAYMENT_SUCCESS" -> "Đã xác nhận thanh toán";
+                        case "REFUND_PROCESSED" -> "Đã hoàn tiền đơn hàng";
+                        default -> null;
+                    };
+                    if (activity != null) {
+                        publishStatus(id, b, List.of(((Number) payload.get("recipientId")).longValue()),
+                            state.equals("STAFF_PART_COMPLETED") ? "SERVICE_IN_PROGRESS" : state,
+                            activity, "Mở CleanMaster để xem cập nhật của đơn " + code + ".", false);
+                        repository.dispatchUpdateOutboxEvents3(id);
+                        return;
+                    }
                     if ("AWAITING_PAYMENT".equals(state)) {
                         if (state.equals(b.get("status"))) {
                             identity.internalEvent(key, Map.of("eventKey", "booking:" + id,
@@ -96,6 +126,13 @@ public class BookingEventDispatcher {
                     users.add(((Number) b.get("customer_id")).longValue());
                     users.addAll(repository.dispatchFindBookingAssignments(Long.class, b.get("id")));
                     boolean created = ("PENDING".equals(payload.get("oldStatus")) || "AWAITING_PAYMENT".equals(payload.get("oldStatus"))) && List.of("MATCHING", "STAFF_ASSIGNED").contains(state);
+                    boolean renewed = "STAFF_ASSIGNED".equals(state) && "CANCELLED".equals(payload.get("oldStatus"));
+                    if ((created || renewed) && "STAFF_ASSIGNED".equals(state) && "MODE_A".equals(b.get("booking_mode"))) {
+                        int currentRound = ((Number) b.get("staff_wait_round")).intValue();
+                        int eventRound = payload.get("staffWaitRound") instanceof Number round
+                            ? round.intValue() : renewed ? currentRound : 1;
+                        if (currentRound == eventRound) users.removeAll(sendDirectInvitation(id, b, renewed));
+                    }
                     List<Long> preferred = List.of();
                     boolean widenLater = false;
                     if ("MATCHING".equals(state) && matching.open(b)) {
@@ -108,17 +145,41 @@ public class BookingEventDispatcher {
                         sendMatchingOffer(b, fullPlan ? preferred : eligible.stream().toList());
                         widenLater = fullPlan;
                     }
-                    String type = created ? "BOOKING_CREATED" : state.equals("COMPLETED") ? "SERVICE_COMPLETED" : state.equals("CANCELLED") ? "BOOKING_CANCELLED" : state.equals("IN_PROGRESS") ? "SERVICE_IN_PROGRESS" : state.equals("CONFIRMED") ? "STAFF_ACCEPTED" : "SYSTEM";
+                    boolean positionAccepted = "MATCHING".equals(state) && POSITION_ACCEPTED_REASON.equals(payload.get("reason"));
                     boolean expired = StaffResponseService.TIMEOUT_REASON.equals(payload.get("reason"));
-                    boolean renewed = "STAFF_ASSIGNED".equals(state) && "CANCELLED".equals(payload.get("oldStatus"));
                     if (expired) {
                         long customer = ((Number) b.get("customer_id")).longValue();
                         identity.internalEvent(key, Map.of("eventKey", "booking:" + id + ":customer", "userIds", List.of(customer), "type", "BOOKING_CANCELLED", "title", "Nhân viên chưa nhận đơn " + code, "content", "Nhân viên bạn chọn đang bận. Bạn có muốn chờ thêm 5 phút hoặc tìm nhân viên khác?", "referenceId", b.get("id"), "data", Map.of("bookingId", b.get("id")), "bookingCreated", false));
                         users.remove(customer);
                         if (!users.isEmpty())
                             identity.internalEvent(key, Map.of("eventKey", "booking:" + id + ":staff", "userIds", users.stream().toList(), "type", "BOOKING_CANCELLED", "title", "Hết thời gian nhận đơn " + code, "content", "Lời mời đã hủy do hết thời gian nhận đơn. Hãy chú ý lời mời và phản hồi sớm hơn để có doanh thu tốt hơn.", "referenceId", b.get("id"), "data", Map.of("bookingId", b.get("id")), "bookingCreated", false));
-                    } else
-                        identity.internalEvent(key, Map.of("eventKey", "booking:" + id, "userIds", users.stream().toList(), "type", renewed ? "BOOKING_CREATED" : type, "title", "Đơn " + code, "content", renewed ? "Khách hàng chờ thêm 5 phút. Nhân viên vui lòng phản hồi lời mời nhận đơn." : "Trạng thái đơn " + code + ": " + state + ".", "referenceId", b.get("id"), "data", Map.of("bookingId", b.get("id")), "bookingCreated", created || renewed));
+                    } else if ("CANCELLED".equals(state) && "STAFF".equals(payload.get("actorRole"))) {
+                        identity.internalEvent(key, Map.of("eventKey", "booking:" + id, "userIds", List.of(b.get("customer_id")),
+                            "type", "BOOKING_CANCELLED", "title", "Nhân viên đã hủy đơn " + code,
+                            "content", "Nhân viên bạn chọn đã hủy đơn. Bạn có thể đặt lại dịch vụ và chọn nhân viên khác.",
+                            "referenceId", b.get("id"), "data", Map.of("bookingId", b.get("id")), "bookingCreated", false));
+                    } else {
+                        String type = created || renewed ? "BOOKING_CREATED" : positionAccepted ? "STAFF_ACCEPTED" : switch (state) {
+                            case "CONFIRMED" -> "STAFF_ACCEPTED";
+                            case "IN_PROGRESS" -> "SERVICE_IN_PROGRESS";
+                            case "COMPLETED" -> "SERVICE_COMPLETED";
+                            case "CANCELLED" -> "BOOKING_CANCELLED";
+                            case "REFUNDED" -> "REFUND_PROCESSED";
+                            default -> "SYSTEM";
+                        };
+                        String title = created ? "Đã đặt đơn thành công" : renewed ? "Đã gia hạn thời gian chờ nhân viên"
+                            : positionAccepted ? "Một nhân viên đã nhận ca" : switch (state) {
+                            case "CONFIRMED" -> "Nhân viên đã nhận đơn";
+                            case "IN_PROGRESS" -> "Nhân viên đã đến và bắt đầu làm việc";
+                            case "COMPLETED" -> "Dịch vụ đã hoàn thành";
+                            case "CANCELLED" -> "Đơn đã được hủy";
+                            case "MATCHING" -> "Đang tìm nhân viên cho đơn";
+                            case "NO_STAFF_FOUND" -> "Chưa tìm được nhân viên phù hợp";
+                            case "REFUNDED" -> "Đã hoàn tiền đơn hàng";
+                            default -> "Đơn hàng có cập nhật";
+                        };
+                        publishStatus(id, b, users, type, title, "Mở CleanMaster để xem cập nhật của đơn " + code + ".", created || renewed);
+                    }
                     if (widenLater) repository.queueMatchingBroadcast(((Number) b.get("id")).longValue(),
                         json.writeValueAsString(Map.of("notified", preferred)));
                     repository.dispatchUpdateOutboxEvents3(id);
@@ -129,6 +190,13 @@ public class BookingEventDispatcher {
         } catch (RuntimeException ignored) {
             /* Database/identity outage is retried; no fabricated notification is emitted. */
         }
+    }
+
+    private void publishStatus(long eventId, Map<String, Object> booking, Collection<Long> recipients,
+                               String type, String title, String content, boolean bookingCreated) {
+        identity.internalEvent(key, Map.of("eventKey", "booking:" + eventId, "userIds", List.copyOf(recipients),
+            "type", type, "title", title, "content", content, "referenceId", booking.get("id"),
+            "data", Map.of("bookingId", booking.get("id")), "bookingCreated", bookingCreated));
     }
 
     private JsonNode planTeams() {
@@ -146,6 +214,25 @@ public class BookingEventDispatcher {
         var excluded = new HashSet<>(repository.dispatchFindBookingAssignments(Long.class, booking.get("id")));
         notified.valueStream().forEach(staff -> excluded.add(staff.asLong()));
         sendMatchingOffer(booking, matching.recipients(booking, excluded).stream().toList());
+    }
+
+    private List<Long> sendDirectInvitation(long eventId, Map<String, Object> booking, boolean renewed) {
+        if (!(booking.get("staff_response_deadline") instanceof Timestamp deadline)) return List.of();
+        long bookingId = ((Number) booking.get("id")).longValue();
+        String startsAt = ((Timestamp) booking.get("starts_at")).toInstant().toString();
+        String expiresAt = deadline.toInstant().toString();
+        var recipients = repository.pendingInvitationStaff(bookingId, startsAt, expiresAt);
+        if (!recipients.isEmpty()) {
+            String code = Objects.toString(booking.get("booking_code"));
+            String title = renewed ? "Khách hàng gia hạn lời mời nhận đơn" : "Bạn có lời mời nhận đơn mới";
+            String content = renewed ? "Khách hàng đang chờ bạn phản hồi đơn " + code + "."
+                : "Khách hàng đã chọn bạn cho đơn " + code + ".";
+            identity.internalEvent(key, Map.of("eventKey", "booking:" + eventId, "userIds", recipients,
+                "type", "NEW_JOB_AVAILABLE", "title", title, "content", content + " Nhấn để xem và phản hồi.",
+                "referenceId", bookingId, "data", Map.of("bookingId", bookingId, "startsAt", startsAt,
+                    "expiresAt", expiresAt, "directInvitation", true), "bookingCreated", false));
+        }
+        return recipients;
     }
 
     private void sendMatchingOffer(Map<String, Object> booking, List<Long> recipients) {

@@ -35,7 +35,7 @@ public class KnowledgeDocuments {
     public List<Map<String, Object>> list(String token) {
         admin(token);
         return db.queryForList("""
-            SELECT id,title,source_uri AS "sourceUri",status,version,approval_status AS "approvalStatus",
+            SELECT id,title,source_uri AS "sourceUri",audience,status,version,approval_status AS "approvalStatus",
                    index_status AS "indexStatus",indexed_model AS "indexedModel",index_error AS "indexError",
                    updated_at AS "updatedAt",indexed_at AS "indexedAt",
                    (SELECT count(*) FROM knowledge_chunks c WHERE c.document_id=d.id AND c.document_version=d.version) AS "chunkCount"
@@ -105,6 +105,7 @@ public class KnowledgeDocuments {
                     index_status='PENDING',updated_at=now(),updated_by=? WHERE id=?
                     """, actor, id);
                 case "reindex" -> {
+                    if ("ADMIN".equals(current.get("audience"))) throw bad("Hướng dẫn quản trị được tra cứu theo từ khóa.");
                     if (!"APPROVED".equals(current.get("approvalStatus")) || !"ACTIVE".equals(current.get("status"))) {
                         throw bad("Duyệt tài liệu trước khi lập chỉ mục.");
                     }
@@ -123,7 +124,7 @@ public class KnowledgeDocuments {
 
     Map<String, Object> read(long id, boolean lock) {
         var rows = db.queryForList("""
-            SELECT id,title,content,source_uri AS "sourceUri",version,status,approval_status AS "approvalStatus",
+            SELECT id,title,content,source_uri AS "sourceUri",audience,version,status,approval_status AS "approvalStatus",
              index_status AS "indexStatus",indexed_version AS "indexedVersion",indexed_model AS "indexedModel",
              embedding_dimension AS "embeddingDimension",index_error AS "indexError",updated_at AS "updatedAt",
              indexed_at AS "indexedAt",content_hash AS "contentHash"

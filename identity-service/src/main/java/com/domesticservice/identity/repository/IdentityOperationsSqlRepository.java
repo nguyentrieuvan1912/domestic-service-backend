@@ -22,7 +22,7 @@ public class IdentityOperationsSqlRepository {
     }
 
     public int eventInsertNotifications(Object... args) {
-        return db.update("INSERT INTO notifications(user_id,notification_type,title,content,reference_id,payload,event_key) VALUES (?,?,?,?,?,CAST(? AS jsonb),?) ON CONFLICT(user_id,event_key) WHERE event_key IS NOT NULL DO NOTHING", args);
+        return db.update("INSERT INTO notifications(user_id,notification_type,title,content,reference_id,payload,event_key,push_requested) VALUES (?,?,?,?,?,CAST(? AS jsonb),?,true) ON CONFLICT(user_id,event_key) WHERE event_key IS NOT NULL DO NOTHING", args);
     }
 
     public int eventUpdateCustomers(Object... args) {

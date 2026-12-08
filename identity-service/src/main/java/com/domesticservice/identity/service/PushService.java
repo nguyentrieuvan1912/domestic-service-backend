@@ -18,6 +18,7 @@ import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 @Service @EnableScheduling
 public class PushService {
+    private static final Set<String> LIVE_BOOKING_NOTIFICATIONS = Set.of("SCHEDULE_UPDATE", "CALL_INCOMING", "NEW_JOB_AVAILABLE");
     private final AccountService accounts;private final PushRepository repository;private final ObjectMapper json;private final boolean enabled;private final String accessToken;private final TransactionTemplate tx;
     private final String bookingUrl,serviceKey;
     private final HttpClient http=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(4)).build();
@@ -42,17 +43,25 @@ public class PushService {
         var response=http.send(request,HttpResponse.BodyHandlers.ofString());if(response.statusCode()!=200)throw new IllegalStateException("Validation unavailable");
         return Boolean.TRUE.equals(json.readValue(response.body(),new TypeReference<Map<String,Object>>(){}).get("valid"));
     }
-    @SuppressWarnings("unchecked") @Scheduled(fixedDelay=5000,initialDelay=20000) public void dispatch(){
+    @SuppressWarnings("unchecked") @Scheduled(fixedDelay=1000,initialDelay=2000) public void dispatch(){
         if(!enabled)return;
         try{repository.queue();for(long id:repository.candidates("PENDING"))tx.executeWithoutResult(state->{
             var rows=repository.lock(id,"PENDING");if(rows.isEmpty())return;var row=rows.getFirst();
             if(Boolean.TRUE.equals(row.get("expired"))){repository.result(id,"EXPIRED",null,null,0);return;}
             try{
-                var data=json.readValue(row.get("payload").toString(),new TypeReference<Map<String,Object>>(){});
-                try { if(!valid(data,row)){repository.result(id,"EXPIRED",null,"BOOKING_NO_LONGER_VALID",0);return;} }
-                catch(Exception validation){if(validation instanceof InterruptedException)Thread.currentThread().interrupt();repository.result(id,"PENDING",null,"VALIDATION_PENDING",15);return;}
-                data.put("notificationId",row.get("notification_id").toString());data.put("type",row.get("notification_type"));
-                var result=post("send",Map.of("to",row.get("token"),"title",row.get("title"),"body",row.get("content"),"data",data,"sound","default","priority","high","channelId","CALL_INCOMING".equals(row.get("notification_type"))?"booking-calls":"booking-reminders","ttl",60));
+                String type = row.get("notification_type").toString();
+                var data = new HashMap<String, Object>();
+                if (LIVE_BOOKING_NOTIFICATIONS.contains(type)) {
+                    var payload = json.readValue(row.get("payload").toString(), new TypeReference<Map<String,Object>>(){});
+                    try { if(!valid(payload,row)){repository.result(id,"EXPIRED",null,"BOOKING_NO_LONGER_VALID",0);return;} }
+                    catch(Exception validation){if(validation instanceof InterruptedException)Thread.currentThread().interrupt();repository.result(id,"PENDING",null,"VALIDATION_PENDING",15);return;}
+                    if ("CALL_INCOMING".equals(type) && payload.get("callId") != null) data.put("callId", payload.get("callId"));
+                }
+                Instant expiresAt = ((java.sql.Timestamp) row.get("expires_at")).toInstant();
+                long ttl = Math.min(LIVE_BOOKING_NOTIFICATIONS.contains(type) ? 60 : 3600, Duration.between(Instant.now(), expiresAt).toSeconds());
+                if (ttl <= 0) { repository.result(id,"EXPIRED",null,null,0); return; }
+                data.put("notificationId",row.get("notification_id").toString());data.put("type",type);
+                var result=post("send",Map.of("to",row.get("token"),"title",row.get("title"),"body",row.get("content"),"data",data,"sound","default","priority","high","channelId","CALL_INCOMING".equals(type)?"booking-calls":"booking-reminders","ttl",ttl));
                 var ticket=(Map<String,Object>)result.get("data");
                 if(ticket!=null && "ok".equals(ticket.get("status")) && ticket.get("id")!=null)repository.result(id,"TICKET",ticket.get("id").toString(),null,30);
                 else {String error=ticket==null?"INVALID_RESPONSE":Objects.toString(((Map<String,Object>)ticket.getOrDefault("details",Map.of())).get("error"),"PROVIDER_ERROR");repository.result(id,"FAILED",null,error,0);if("DeviceNotRegistered".equals(error))repository.disable(((Number)row.get("device_id")).longValue());}

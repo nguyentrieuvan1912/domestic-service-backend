@@ -21,6 +21,11 @@ public class BookingPushValidityController {
         if(key.isBlank()||supplied==null||!MessageDigest.isEqual(key.getBytes(StandardCharsets.UTF_8),supplied.getBytes(StandardCharsets.UTF_8)))throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Không được phép.");
         if (!(data.get("userId") instanceof Number user)) return Map.of("valid", false);
         if ("NEW_JOB_AVAILABLE".equals(data.get("type"))) {
+            if (Boolean.TRUE.equals(data.get("directInvitation"))) {
+                return Map.of("valid", data.get("bookingId") instanceof Number booking
+                    && data.get("startsAt") instanceof String startsAt && data.get("expiresAt") instanceof String deadline
+                    && matching.pendingInvitationStaff(booking.longValue(), startsAt, deadline).contains(user.longValue()));
+            }
             return Map.of("valid", data.get("bookingId") instanceof Number booking && data.get("startsAt") instanceof String startsAt
                 && matching.valid(booking.longValue(), startsAt, user.longValue()));
         }

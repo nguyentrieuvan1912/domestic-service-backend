@@ -44,7 +44,7 @@ public class BookingChatSqlRepository {
     }
 
     public List<Map<String, Object>> messagesFindMessages(long id, long deletedThrough) {
-        return db.queryForList("SELECT m.id,m.conversation_id AS \"conversationId\",m.sender_id AS \"senderId\",m.sender_type AS \"senderType\",m.message_type AS \"contentType\",m.content,m.media_url AS \"mediaUrl\",m.sent_at AS \"sentAt\",(m.read_at IS NOT NULL) AS \"isRead\",e.id AS \"evidenceId\",e.booking_id AS \"evidenceBookingId\",e.stage AS \"evidenceStage\" FROM messages m LEFT JOIN booking_job_evidence e ON e.message_id=m.id WHERE m.conversation_id=? AND m.id>? ORDER BY m.sent_at,m.id", id, deletedThrough);
+        return db.queryForList("SELECT m.id,m.conversation_id AS \"conversationId\",m.sender_id AS \"senderId\",m.sender_type AS \"senderType\",m.message_type AS \"contentType\",m.content,m.media_url AS \"mediaUrl\",m.sent_at AS \"sentAt\",(m.read_at IS NOT NULL) AS \"isRead\",e.id AS \"evidenceId\",e.booking_id AS \"evidenceBookingId\",e.stage AS \"evidenceStage\",e.mime_type AS \"evidenceMimeType\" FROM messages m LEFT JOIN booking_job_evidence e ON e.message_id=m.id AND e.removed_at IS NULL WHERE m.conversation_id=? AND m.id>? ORDER BY m.sent_at,m.id", id, deletedThrough);
     }
 
     public List<Map<String, Object>> sendFindMessages(Object... args) {
