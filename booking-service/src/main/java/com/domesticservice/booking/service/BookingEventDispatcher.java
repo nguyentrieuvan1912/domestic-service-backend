@@ -81,6 +81,18 @@ public class BookingEventDispatcher {
                         repository.dispatchUpdateOutboxEvents2(id);
                         return;
                     }
+                    if ("INCIDENT_CUSTOMER_MESSAGE".equals(event.get("event_type"))) {
+                        identity.internalEvent(key, Map.of(
+                            "eventKey", "incident-customer-message:" + id,
+                            "userIds", List.of(b.get("customer_id")),
+                            "type", "SYSTEM",
+                            "title", "CleanMaster nhắn về sự cố đơn " + b.get("booking_code"),
+                            "content", payload.get("content"),
+                            "referenceId", b.get("id"),
+                            "data", Map.of("bookingId", b.get("id"), "incidentId", payload.get("incidentId"))));
+                        repository.dispatchUpdateOutboxEvents2(id);
+                        return;
+                    }
                     String state = Objects.toString(payload.get("status"), Objects.toString(event.get("event_type"))), code = Objects.toString(b.get("booking_code"));
                     String activity = switch (state) {
                         case "STAFF_EN_ROUTE" -> "Nhân viên đang di chuyển đến địa chỉ làm việc";
