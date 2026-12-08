@@ -49,7 +49,7 @@ public class FinanceEventDispatcher {
                     var recipients = new ArrayList<Long>();
                     if ("PAYMENT".equals(event.get("aggregate_type")))
                         recipients.addAll(repository.dispatchFindPayments(Long.class, event.get("aggregate_id")));
-                    else if (payload.get("staffId") instanceof Number n)
+                    else if ("STAFF".equals(event.get("aggregate_type")) && event.get("aggregate_id") instanceof Number n)
                         recipients.add(n.longValue());
                     if (!recipients.isEmpty())
                         identity.internalEvent(key, Map.of("eventKey", "finance:" + id, "userIds", recipients, "type", "PAYMENT".equals(event.get("aggregate_type")) ? "PAYMENT_SUCCESS" : "INCOME_UPDATE", "title", "Cập nhật tài chính", "content", Objects.toString(payload.get("message"), "Thanh toán đã được Finance ghi nhận."), "referenceId", event.get("aggregate_id"), "data", payload));

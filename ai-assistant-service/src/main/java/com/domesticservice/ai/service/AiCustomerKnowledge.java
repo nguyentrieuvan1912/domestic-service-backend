@@ -36,7 +36,7 @@ public class AiCustomerKnowledge {
             SELECT d.id,d.version,d.title,d.source_uri,c.content,c.embedding::text,c.embedding_model,d.index_status
             FROM knowledge_documents d
             JOIN knowledge_chunks c ON c.document_id=d.id
-            WHERE d.status='ACTIVE' AND d.approval_status='APPROVED' AND c.document_version=d.version
+            WHERE d.audience='CUSTOMER' AND d.status='ACTIVE' AND d.approval_status='APPROVED' AND c.document_version=d.version
             ORDER BY d.id,c.chunk_index
             """, (row, index) -> new Candidate(row.getLong("id"), row.getLong("version"), row.getString("title"),
                 row.getString("source_uri"), row.getString("content"), row.getString("embedding"),
@@ -64,7 +64,7 @@ public class AiCustomerKnowledge {
     boolean areCurrent(List<Article> articles) {
         return articles.stream().allMatch(article -> Boolean.TRUE.equals(db.queryForObject("""
             SELECT EXISTS(SELECT 1 FROM knowledge_documents
-            WHERE id=? AND version=? AND status='ACTIVE' AND approval_status='APPROVED')
+            WHERE id=? AND version=? AND audience='CUSTOMER' AND status='ACTIVE' AND approval_status='APPROVED')
             """, Boolean.class, article.documentId(), article.version())));
     }
 
@@ -90,7 +90,7 @@ public class AiCustomerKnowledge {
         return terms.stream().mapToInt(term -> title.contains(term) ? 3 : content.contains(term) ? 1 : 0).sum();
     }
 
-    private static String normalize(String text) {
+    static String normalize(String text) {
         return Normalizer.normalize(text.toLowerCase(Locale.ROOT).replace('đ', 'd'), Normalizer.Form.NFD)
             .replaceAll("\\p{M}+", "").replaceAll("[^a-z0-9]+", " ").strip();
     }

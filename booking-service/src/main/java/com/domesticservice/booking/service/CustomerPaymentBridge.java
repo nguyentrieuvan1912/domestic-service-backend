@@ -80,6 +80,11 @@ public class CustomerPaymentBridge {
    String payment=paid>0 && refunded>=paid?"REFUNDED":paid-refunded>=total && total>0?"PAID":"PENDING";
    if("REFUNDED".equals(b.get("payment_status")))payment="REFUNDED";
    db.update("UPDATE bookings SET payment_status=? WHERE id=?",payment,id);
+   if (!payment.equals(b.get("payment_status")) && List.of("PAID", "REFUNDED").contains(payment)) {
+    var event = "PAID".equals(payment) ? "PAYMENT_SUCCESS" : "REFUND_PROCESSED";
+    db.insert("INSERT INTO outbox_events(aggregate_type,aggregate_id,event_type,payload) VALUES ('BOOKING',?,?,jsonb_build_object('recipientId',CAST(? AS bigint)))",
+        id, event, b.get("customer_id"));
+   }
    if("AWAITING_PAYMENT".equals(b.get("status")) && "PAID".equals(payment) && Boolean.TRUE.equals(b.get("pricing_confirmed"))){
     dispatch(id,b,invited,profiles,0,false);
    }

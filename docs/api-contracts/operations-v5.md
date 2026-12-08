@@ -176,7 +176,7 @@ Tạo đơn chọn nhân viên yêu thích giới hạn tổng thời gian gói 
 
 ## Staff: chi tiết đơn trước khi nhận và phân luồng Mode A/B
 
-`GET /api/v1/booking/staff/opportunities/{id}` chỉ STAFF đang đủ điều kiện nhận ca mở; Mode A phải có lời mời ASSIGNED dành cho chính tài khoản đó. Đơn đã đóng/hết hạn/không đủ điều kiện trả 409, lời mời của người khác trả 404. Endpoint trả thêm `address` đầy đủ từ snapshot địa chỉ khách đã xác nhận, `notes`, `workSelections[{label,value}]`, `addOnsText`, `relatedServicesText`, `paymentMethod`, `paymentStatus`, `totalCustomerPaid`, `city`. Không mở số điện thoại khách trước khi nhận. Danh sách matching vẫn không gửi địa chỉ chi tiết/ghi chú/cấu hình riêng; chỉ bổ sung tổng tiền, thanh toán, tên addon/dịch vụ thêm và thành phố. Assignment trả cùng dữ liệu công việc/thanh toán từ snapshot sau khi nhận; địa chỉ có fallback ghép đường, phường/xã và tỉnh/thành khi bản ghi cũ thiếu fullAddress.
+`GET /api/v1/booking/staff/opportunities/{id}` chỉ STAFF đang đủ điều kiện nhận ca mở; Mode A phải có lời mời ASSIGNED dành cho chính tài khoản đó. Đơn đã đóng/hết hạn/không đủ điều kiện trả 409, lời mời của người khác trả 404. Chi tiết trả `address` từ snapshot địa chỉ khách đã xác nhận, `notes`, `workSelections[{label,value}]`, `addOnsText`, `relatedServicesText`, `paymentMethod`, `paymentStatus`, `totalCustomerPaid`, `city`. Danh sách matching dùng cùng điều kiện nhận ca để hiển thị địa chỉ làm việc ngay trên thẻ. Số điện thoại chỉ mở sau khi nhận. Assignment trả dữ liệu công việc/thanh toán từ snapshot, có fallback ghép đường, phường/xã và tỉnh/thành khi bản ghi cũ thiếu fullAddress.
 
 Mobile tách Khách chọn bạn (Mode A, đếm lời mời của chính Staff, kể cả đang cần bật online/khôi phục điều kiện) và Tìm việc (Mode B còn phù hợp). Nút Mode A đỏ và nhấp nháy chậm khi số lời mời >0, tôn trọng giảm chuyển động; không đánh dấu đọc/xóa notification chuông. Poll matching đang có vẫn mỗi 5 giây, không tạo poll mới cho từng nút. Chi tiết ca dùng API thật; nhận trực tiếp qua claim, giữ kiểm tra điều kiện ở server và chuyển sang tiến trình ca sau khi ghi assignment thành công. Tiền mặt không yêu cầu chờ thanh toán trước khi di chuyển/làm việc; hoàn tất không tự ghi có thu nhập trước quyết toán.
 
@@ -211,3 +211,10 @@ Cột `booking_incidents.attachment_urls` chỉ chứa danh sách URL gốc. Có
 `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY` và `CLOUDINARY_API_SECRET` trong `.env` của backend.
 API đọc lịch sử khiếu nại của tài khoản và `GET /api/v1/booking/admin/incidents` trả
 `attachments: [{type, url}]` với URL xem có chữ ký. API kiểm tra quyền trước khi trả liên kết.
+
+## Hủy đơn do nhân viên được khách chọn
+
+- `GET /api/v1/booking/staff/me/cancellation-policy` trả về `used`, `limit` và `reasons [{code,label}]` cho nhân viên đang đăng nhập. Hạn mức 3 lần được tính theo tháng dương lịch tại Việt Nam.
+- `POST /api/v1/booking/staff/bookings/{id}/cancel` nhận `{reasonCode,reason?}`. Với `reasonCode: "OTHER"`, `reason` bắt buộc và dài tối đa 2.000 ký tự. Chỉ áp dụng cho đơn Mode A khi lời mời còn hiệu lực hoặc ca đã nhận nhưng dịch vụ chưa bắt đầu. Backend kiểm tra quyền và hạn mức trong cùng giao dịch, trả ca đã hủy sau khi lưu. Gửi lại yêu cầu cho cùng đơn đã hủy bởi chính nhân viên đó không trừ thêm lượt.
+- Route cũ `POST /api/v1/booking/staff/opportunities/{id}/reject` và cập nhật tiến độ Mode A với `status: "CANCELLED"` áp dụng cùng hợp đồng lý do và hạn mức.
+- API đơn hàng của Admin trả lý do gốc, thời gian hủy, vai trò và ID người hủy. Khách nhận thông báo đơn đã hủy. Đơn đã thanh toán tiếp tục qua luồng hoàn vào ví hiện có.

@@ -14,6 +14,15 @@ import com.domesticservice.booking.repository.BookingWorkflowSqlRepository;
 
 @Service
 public class BookingWorkflowService {
+    private static final int STAFF_CANCELLATION_LIMIT = 3;
+    private static final String STAFF_CANCELLATION_NOTICE = "Nhân viên bạn chọn đã hủy đơn.";
+    private static final List<Map<String, String>> STAFF_CANCELLATION_REASONS = List.of(
+        Map.of("code", "HEALTH", "label", "Vấn đề sức khỏe"),
+        Map.of("code", "FAMILY", "label", "Việc gia đình khẩn cấp"),
+        Map.of("code", "TRANSPORT", "label", "Sự cố di chuyển"),
+        Map.of("code", "FORCE_MAJEURE", "label", "Sự kiện bất khả kháng"),
+        Map.of("code", "OTHER", "label", "Lý do khác")
+    );
 
     private final BookingOperationsService ops;
 
@@ -105,12 +114,21 @@ public class BookingWorkflowService {
         var actor = ops.actor(token, "CUSTOMER", "STAFF", "ADMIN");
         var b = row(id, false);
         owned(actor, b);
-        return bookingView(b);
+        return bookingViewFor(actor, b);
     }
 
     public List<Map<String, Object>> list(String token) {
         var user = ops.actor(token, "CUSTOMER", "STAFF", "ADMIN");
-        return repository.listFindBookings(user).stream().map(this::bookingView).toList();
+        return repository.listFindBookings(user).stream().map(b -> bookingViewFor(user, b)).toList();
+    }
+
+    private Map<String, Object> bookingViewFor(Map<String, Object> actor, Map<String, Object> booking) {
+        var view = bookingView(booking);
+        if ("CUSTOMER".equals(actor.get("role")) && "STAFF".equals(booking.get("cancelled_by_type")))
+            view.put("cancellationReason", STAFF_CANCELLATION_NOTICE);
+        if ("ADMIN".equals(actor.get("role")))
+            view.put("cancelledById", booking.get("cancelled_by"));
+        return view;
     }
 
     public Map<String, Object> customerStatistics(String token) {
@@ -204,6 +222,7 @@ public class BookingWorkflowService {
             opportunity.put("invitedStaffId", staff);
         StaffJobPresentation.summary(opportunity, b, service, address);
         var reasons = eligibility(staff, b, profile);
+        if (reasons.isEmpty()) opportunity.put("address", StaffJobPresentation.address(address));
         return Map.of("opportunity", opportunity, "eligibility", Map.of("allowed", reasons.isEmpty(), "reasons", reasons.stream().map(r -> Map.of("code", r, "message", REASONS.get(r))).toList(), "checks", List.of()));
     }
 
@@ -251,7 +270,6 @@ public class BookingWorkflowService {
             throw error(HttpStatus.CONFLICT, "Ca hiện không đáp ứng điều kiện nhận việc. Vui lòng tải lại danh sách hoặc kiểm tra lịch làm.");
         var value = new LinkedHashMap<>((Map<String, Object>) match.get("opportunity"));
         StaffJobPresentation.add(value, b, ops.object(b.get("service_snapshot")), ops.object(b.get("address_snapshot")));
-        value.put("address", StaffJobPresentation.address(ops.object(b.get("address_snapshot"))));
         value.put("notes", b.get("notes"));
         return value;
     }
@@ -292,8 +310,12 @@ public class BookingWorkflowService {
         value.put("cashReceivedAt", instant(a.get("cash_received_at")));
         value.put("incomePendingPolicy", false);
         value.put("cancellationReason", a.get("cancellation_reason"));
-        value.put("responseTimedOut", "Hết thời gian nhận đơn".equals(a.get("cancellation_reason")));
+        value.put("responseTimedOut", !"STAFF".equals(b.get("cancelled_by_type"))
+            && StaffResponseService.TIMEOUT_REASON.equals(a.get("cancellation_reason")));
         value.put("bookingStatus", b.get("status"));
+        value.put("canCancelSelectedBooking", "MODE_A".equals(b.get("booking_mode"))
+            && beforeServiceStart(b) && "ACCEPTED".equals(a.get("status"))
+            && List.of("ACCEPTED", "EN_ROUTE").contains(a.get("execution_status")));
         value.put("status", a.get("execution_status"));
         value.put("checklist", ops.objects(a.get("checklist")));
         value.put("acceptedAt", instant(a.get("accepted_at")));
@@ -351,7 +373,7 @@ public class BookingWorkflowService {
         if (filled >= ((Number) b.get("required_staff_count")).longValue())
             transition(b, "CONFIRMED", staff, "STAFF", "Đã đủ nhân viên xác nhận ca.");
         else
-            transition(b, "MATCHING", staff, "STAFF", "Nhân viên đã nhận một vị trí, tiếp tục tìm nhân viên.");
+            transition(b, "MATCHING", staff, "STAFF", BookingEventDispatcher.POSITION_ACCEPTED_REASON);
         if ("CASH".equals(b.get("payment_method")) && finance != null) finance.reserve(id, staff);
         return assignmentView(staff, row(id, false));
     }
@@ -360,7 +382,9 @@ public class BookingWorkflowService {
         if (finance != null && ("CASH".equals(b.get("payment_method")) || "COMPLETED".equals(next))) finance.enqueue(((Number)b.get("id")).longValue());
         repository.transitionUpdateBookings(next, b.get("id"));
         repository.transitionInsertBookingStatusHistories(b.get("id"), b.get("status"), next, "SYSTEM".equals(role) ? null : user, role, reason);
-        repository.transitionInsertOutboxEvents(b.get("id"), next, json.writeValueAsString(Map.of("bookingId", b.get("id"), "customerId", b.get("customer_id"), "status", next, "oldStatus", b.get("status"), "reason", reason)));
+        repository.transitionInsertOutboxEvents(b.get("id"), next, json.writeValueAsString(Map.of(
+            "bookingId", b.get("id"), "customerId", b.get("customer_id"), "status", next,
+            "oldStatus", b.get("status"), "reason", reason, "actorRole", role)));
     }
 
     @Transactional
@@ -368,6 +392,9 @@ public class BookingWorkflowService {
         long staff = ServiceHttpClient.userId(ops.actor(token, "STAFF"));
         ops.lockStaff(staff);
         var b = row(id, true);
+        if ("MODE_A".equals(b.get("booking_mode")) && "CANCELLED".equals(body.get("status"))) {
+            return cancelSelectedBooking(id, staff, b, body);
+        }
         owned(Map.of("id", staff, "role", "STAFF"), b);
         var rows = repository.progressFindBookingAssignmentsForUpdate(id, staff);
         if (rows.isEmpty())
@@ -386,7 +413,7 @@ public class BookingWorkflowService {
         if (next.equals("CANCELLED") && b.get("started_at") != null)
             throw error(HttpStatus.CONFLICT, "Ca đã bắt đầu thực hiện. Hãy báo cáo sự cố để Admin xử lý thay vì tự hủy và tìm người thay thế.");
         if (next.equals("COMPLETED") && !repository.completionEvidence(((Number)a.get("id")).longValue()))
-            throw error(HttpStatus.CONFLICT,"Cần gửi tối thiểu 2 ảnh minh chứng: ít nhất 1 ảnh trước và 1 ảnh sau khi thực hiện dịch vụ. Ảnh phải được lưu và gửi vào chat của đơn trước khi hoàn thành.");
+            throw error(HttpStatus.CONFLICT,"Cần ít nhất một ảnh hoặc video ở mỗi mục Trước và Sau trước khi hoàn thành ca.");
         if (next.equals("COMPLETED") && "CASH".equals(b.get("payment_method"))) {
             if (!Boolean.TRUE.equals(body.get("cashReceived"))) throw error(HttpStatus.CONFLICT,"Bạn đã thu đủ tiền mặt của khách hàng cho phần việc của mình chưa? Cần xác nhận đã thu trước khi hoàn thành ca.");
             if (finance != null) finance.reserve(id, staff);
@@ -395,7 +422,10 @@ public class BookingWorkflowService {
         if(next.equals("EN_ROUTE") && discipline!=null)discipline.checkDeparture(b);
         String assignmentState = next.equals("COMPLETED") ? "COMPLETED" : next.equals("CANCELLED") ? "CANCELLED" : "ACCEPTED";
         repository.progressUpdateBookingAssignments(next, assignmentState, a.get("id"));
-        if(discipline!=null)discipline.record(id,((Number)a.get("id")).longValue(),staff,next,"STAFF", next.equals("EN_ROUTE")?"Bắt đầu di chuyển tới nhà khách":next.equals("IN_PROGRESS")?"Đã đến nơi gặp gia chủ và bắt đầu dịch vụ":next.equals("COMPLETED")?"Đã hoàn thành, gửi đủ ảnh nghiệm thu":"Nhân viên hủy ca");
+        if(discipline!=null)discipline.record(id,((Number)a.get("id")).longValue(),staff,next,"STAFF", next.equals("EN_ROUTE")?"Bắt đầu di chuyển tới nhà khách":next.equals("IN_PROGRESS")?"Đã đến nơi gặp gia chủ và bắt đầu dịch vụ":next.equals("COMPLETED")?"Đã hoàn thành, gửi đủ minh chứng nghiệm thu":"Nhân viên hủy ca");
+        if ("EN_ROUTE".equals(next))
+            repository.transitionInsertOutboxEvents(id, "STAFF_EN_ROUTE",
+                json.writeValueAsString(Map.of("recipientId", b.get("customer_id"))));
         if (next.equals("IN_PROGRESS")) {
             repository.progressUpdateBookings(id);
             transition(b, "IN_PROGRESS", staff, "STAFF", "Nhân viên bắt đầu thực hiện dịch vụ.");
@@ -408,7 +438,9 @@ public class BookingWorkflowService {
                 repository.progressUpdateBookings2(id);
                 transition(b, "COMPLETED", staff, "STAFF", "Tất cả nhân viên đã hoàn thành dịch vụ.");
                 repository.progressUpdateConversations(id);
-            }
+            } else
+                repository.transitionInsertOutboxEvents(id, "STAFF_PART_COMPLETED",
+                    json.writeValueAsString(Map.of("recipientId", b.get("customer_id"))));
         }
         if (next.equals("CANCELLED")) {
             String reason = text(body, "reason", 2000, true);
@@ -451,17 +483,75 @@ public class BookingWorkflowService {
         var b = row(id, true);
         owned(actor, b);
         if ("CANCELLED".equals(b.get("status")))
-            return bookingView(b);
-        if (b.get("started_at") != null || !List.of("PENDING", "AWAITING_PAYMENT", "MATCHING", "CONFIRMED", "ACCEPTED", "STAFF_ASSIGNED").contains(b.get("status")))
+            return bookingViewFor(actor, b);
+        if (!beforeServiceStart(b))
             throw error(HttpStatus.CONFLICT, "Đơn không còn được hủy ở trạng thái này.");
         String reason = text(body, "reason", 2000, true);
-        repository.cancelUpdateBookings(reason, actor.get("id"), actor.get("role"), id);
+        cancelBooking(b, id, ServiceHttpClient.userId(actor), (String) actor.get("role"), reason, Instant.now());
+        return bookingViewFor(actor, row(id, false));
+    }
+
+    private boolean beforeServiceStart(Map<String, Object> b) {
+        return b.get("started_at") == null
+            && List.of("PENDING", "AWAITING_PAYMENT", "MATCHING", "CONFIRMED", "ACCEPTED", "STAFF_ASSIGNED").contains(b.get("status"));
+    }
+
+    private void cancelBooking(Map<String, Object> b, long id, long actor, String role, String reason, Instant now) {
+        repository.cancelUpdateBookings(reason, actor, role, Timestamp.from(now), id);
         repository.cancelUpdateBookings2(id);
         repository.cancelUpdateBookingAssignments(reason, id);
         repository.cancelUpdateStaffReservations(id);
         repository.cancelUpdateConversations(id);
-        transition(b, "CANCELLED", ServiceHttpClient.userId(actor), (String) actor.get("role"), reason);
-        return bookingView(row(id, false));
+        transition(b, "CANCELLED", actor, role, "STAFF".equals(role) ? STAFF_CANCELLATION_NOTICE : reason);
+    }
+
+    public Map<String, Object> staffCancellationPolicy(String token) {
+        long staff = ServiceHttpClient.userId(ops.actor(token, "STAFF"));
+        return Map.of("used", staffCancellations(staff, Instant.now()), "limit", STAFF_CANCELLATION_LIMIT,
+            "reasons", STAFF_CANCELLATION_REASONS);
+    }
+
+    private int staffCancellations(long staff, Instant now) {
+        var month = now.atZone(ZONE).toLocalDate().withDayOfMonth(1);
+        return repository.countStaffCancellations(staff, month.atStartOfDay(ZONE).toOffsetDateTime(),
+            month.plusMonths(1).atStartOfDay(ZONE).toOffsetDateTime());
+    }
+
+    @Transactional
+    public Map<String, Object> cancelSelectedBooking(String token, long id, Map<String, Object> body) {
+        long staff = ServiceHttpClient.userId(ops.actor(token, "STAFF"));
+        ops.lockStaff(staff);
+        return cancelSelectedBooking(id, staff, row(id, true), body);
+    }
+
+    private Map<String, Object> cancelSelectedBooking(long id, long staff, Map<String, Object> b, Map<String, Object> body) {
+        if ("MODE_A".equals(b.get("booking_mode")) && "CANCELLED".equals(b.get("status"))
+            && "STAFF".equals(b.get("cancelled_by_type"))
+            && b.get("cancelled_by") instanceof Number cancelledBy && cancelledBy.longValue() == staff)
+            return assignmentView(staff, b);
+        var assignments = repository.activeCancellationAssignments(id, staff);
+        if (assignments.isEmpty())
+            throw error(HttpStatus.NOT_FOUND, "Không tìm thấy lời mời hay ca đang nhận của bạn.");
+        Instant now = Instant.now();
+        boolean waiting = "WAITING".equals(b.get("staff_wait_state"))
+            && b.get("staff_response_deadline") instanceof Timestamp deadline && deadline.toInstant().isAfter(now);
+        if (!"MODE_A".equals(b.get("booking_mode")) || !beforeServiceStart(b) || "AWAITING_PAYMENT".equals(b.get("status"))
+            || !assignments.contains("ACCEPTED") && !waiting)
+            throw error(HttpStatus.CONFLICT, "Đơn không còn ở trạng thái có thể hủy.");
+        String code = text(body, "reasonCode", 30, true);
+        String label = STAFF_CANCELLATION_REASONS.stream().filter(item -> code.equals(item.get("code")))
+            .map(item -> item.get("label")).findFirst()
+            .orElseThrow(() -> error(HttpStatus.BAD_REQUEST, "Vui lòng chọn lý do hủy hợp lệ."));
+        String reason = label;
+        if ("OTHER".equals(code)) {
+            if (!(body.get("reason") instanceof String typed) || typed.isBlank() || typed.strip().length() > 2000)
+                throw error(HttpStatus.BAD_REQUEST, "Vui lòng nhập lý do hủy trong tối đa 2.000 ký tự.");
+            reason = typed.strip();
+        }
+        if (staffCancellations(staff, now) >= STAFF_CANCELLATION_LIMIT)
+            throw error(HttpStatus.CONFLICT, "Bạn đã dùng hết 3 lượt hủy trong tháng. Vui lòng liên hệ quản lý để được hỗ trợ.");
+        cancelBooking(b, id, staff, "STAFF", reason, now);
+        return assignmentView(staff, row(id, false));
     }
 
     public List<Map<String, Object>> reviews(String token) {
@@ -533,18 +623,6 @@ public class BookingWorkflowService {
         return repository.insertComplaint(id, user, reason, requestKey, staff, links);
     }
 
-    @Transactional
-    public Map<String, Object> reject(String token, long id) {
-        long staff = ServiceHttpClient.userId(ops.actor(token, "STAFF"));
-        ops.lockStaff(staff);
-        var b = row(id, true);
-        int count = repository.rejectUpdateBookingAssignments(id, staff);
-        if (count == 0)
-            throw error(HttpStatus.CONFLICT, "Không có lời mời đang chờ cho tài khoản của bạn.");
-        transition(b, "NO_STAFF_FOUND", staff, "STAFF", "Nhân viên từ chối lời mời.");
-        return Map.of("id", id, "status", "REJECTED");
-    }
-
     @org.springframework.transaction.annotation.Transactional
     public Map<String, Object> createReview(String token, long id, Map<String, Object> body) {
         var user = ops.actor(token, "CUSTOMER");
@@ -567,6 +645,7 @@ public class BookingWorkflowService {
         }
         var tags = normalizedTags;
         long review = repository.createReviewInsertReviews(id, user.get("id"), staff, b.get("service_id"), rating, comment, json.writeValueAsString(tags));
+        repository.transitionInsertOutboxEvents(id, "REVIEW_RECEIVED", json.writeValueAsString(Map.of("recipientId", staff)));
         return Map.of("id", review);
     }
 

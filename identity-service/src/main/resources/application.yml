@@ -13,6 +13,10 @@ identity:
     phone: ${IDENTITY_BOOTSTRAP_PHONE:}
     password: ${IDENTITY_BOOTSTRAP_PASSWORD:}
 spring:
+  task:
+    scheduling:
+      pool:
+        size: 2
   mail:
     host: ${SMTP_HOST:}
     port: ${SMTP_PORT:587}

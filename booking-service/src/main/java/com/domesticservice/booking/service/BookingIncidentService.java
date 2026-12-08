@@ -33,7 +33,7 @@ public class BookingIncidentService {
         String status = Objects.toString(b.get("status"), "");
         if (!List.of("OPEN", "RESOLVED").contains(status))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Trạng thái sự cố không hợp lệ.");
-        if (repository.saveUpdateBookingIncidents(status, id) == 0)
+        if (repository.saveUpdateBookingIncidents(status, id, status) == 0 && !repository.exists(id))
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy báo cáo sự cố.");
         return Map.of("id", id, "status", status);
     }

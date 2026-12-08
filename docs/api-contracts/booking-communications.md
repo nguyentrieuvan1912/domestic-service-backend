@@ -20,6 +20,11 @@ the real device token and current session hash. Token registration is idempotent
 authenticated account on login. Revoked/expired sessions, disabled devices and blocked accounts cannot deliver.
 Returns `{registered:true,pushEnabled:boolean}` only after persistence. EXPO_PUSH_ENABLED defaultsfalse.
 
+New inbox events for customers and staff are eligible for mobile push while the session and device are active.
+This covers order placement, acceptance, departure, service start and completion, cancellation, payment and refund,
+chat, review and incident updates, staff wallet activity and community interactions. Ordinary inbox updates can queue
+within one hour. Inbox history created before the rollout does not enter the expanded queue.
+
 Recent, unexpired SCHEDULE_UPDATE/CALL_INCOMING events with expiresAt enter the push queue, along with
 NEW_JOB_AVAILABLE for eligible staff on new or reopened Mode B matching. The offer payload contains bookingId,
 startsAt and expiresAt. Booking uses the existing matching rules (registered area, schedule, overlapping bookings
@@ -27,9 +32,13 @@ and travel buffer, approved qualifications, account availability) and the staff 
 The preferred team can receive the offer first, with the remaining eligible staff notified after one minute if the
 booking is still open. An offer is deduplicated per staff member, booking and start time. Android uses the existing
 booking-reminders channel for offers and opens the staff job detail when tapped.
-Before provider send Identity POSTs `/api/v1/booking/internal/push-validity` using X-Service-Key and payload+userId.
-Booking verifies the current matching eligibility, assignment/start or ringing call/recipient. Invalid work expires,
-and an outage retries validation.
+When a Mode A booking enters STAFF_ASSIGNED after confirmation or an extension, the selected staff member
+receives NEW_JOB_AVAILABLE on the same channel. Its payload sets directInvitation and uses the staff response
+deadline as expiresAt. Booking rechecks that the assignment is still pending in that response window.
+For offers, reminders and ringing calls, Identity POSTs `/api/v1/booking/internal/push-validity` before provider send
+using X-Service-Key and payload+userId. Booking verifies current eligibility, assignment/start or call/recipient.
+Invalid work expires and an outage retries validation. Ordinary updates describe events that already committed and
+open the current booking or inbox item.
 Expo send tickets and receipts are persisted separately; ACCEPTED means provider acceptance, not user receipt/read.
 HTTP429/5xx retry bounded; ambiguous network send becomes UNKNOWN and is not blindly replayed.
 DeviceNotRegistered disables token. Private Firebase service account is configured in EAS, never sent to frontend/backend.

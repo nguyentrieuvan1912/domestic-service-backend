@@ -45,7 +45,7 @@ class KnowledgeIndexWorker {
         var claimed = db.queryForList("""
             UPDATE knowledge_documents SET index_status='INDEXING',index_token=?,index_started_at=now(),index_error=NULL
             WHERE id=(SELECT id FROM knowledge_documents
-              WHERE status='ACTIVE' AND approval_status='APPROVED'
+              WHERE audience='CUSTOMER' AND status='ACTIVE' AND approval_status='APPROVED'
               AND (index_status='PENDING'
                 OR (index_status='INDEXING' AND index_started_at<now()-interval '5 minutes')
                 OR (index_status='READY' AND indexed_model<>?))

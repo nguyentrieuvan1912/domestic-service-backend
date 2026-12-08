@@ -27,6 +27,20 @@ public class BookingIncidentSqlRepository {
     }
 
     public int saveUpdateBookingIncidents(Object... args) {
-        return db.update("UPDATE booking_incidents SET status=? WHERE id=?", args);
+        return db.update("""
+            WITH changed AS (
+                UPDATE booking_incidents SET status=? WHERE id=? AND status<>?
+                RETURNING booking_id,reporter_id,reporter_role,status
+            )
+            INSERT INTO outbox_events(aggregate_type,aggregate_id,event_type,payload)
+            SELECT 'BOOKING',booking_id,
+                CASE WHEN status='RESOLVED' THEN 'INCIDENT_RESOLVED' ELSE 'INCIDENT_REOPENED' END,
+                jsonb_build_object('recipientId',reporter_id)
+            FROM changed WHERE reporter_role IN ('CUSTOMER','STAFF')
+            """, args);
+    }
+
+    public boolean exists(long id) {
+        return db.queryForObject("SELECT EXISTS(SELECT 1 FROM booking_incidents WHERE id=?)", Boolean.class, id);
     }
 }

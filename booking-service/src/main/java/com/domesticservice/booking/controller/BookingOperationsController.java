@@ -72,9 +72,14 @@ public class BookingOperationsController {
         return flow.claim(token, id);
     }
 
-    @PostMapping("/staff/opportunities/{id}/reject")
-    public Map<String, Object> reject(@RequestHeader(value = "Authorization", required = false) String token, @PathVariable long id) {
-        return flow.reject(token, id);
+    @GetMapping("/staff/me/cancellation-policy")
+    public Map<String, Object> staffCancellationPolicy(@RequestHeader(value = "Authorization", required = false) String token) {
+        return flow.staffCancellationPolicy(token);
+    }
+
+    @PostMapping({"/staff/bookings/{id}/cancel", "/staff/opportunities/{id}/reject"})
+    public Map<String, Object> staffCancel(@RequestHeader(value = "Authorization", required = false) String token, @PathVariable long id, @RequestBody Map<String, Object> body) {
+        return flow.cancelSelectedBooking(token, id, body);
     }
 
     @PatchMapping("/staff/assignments/{id}/status")

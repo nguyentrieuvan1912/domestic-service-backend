@@ -5,6 +5,7 @@ import com.domesticservice.common.web.ServiceHttpClient;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.stereotype.Service;
@@ -47,6 +48,10 @@ public class MatchingNotificationEligibility {
         var profile = operations.identityClient().list("/api/v1/identity/staff-directory", null).stream()
             .filter(staff -> ServiceHttpClient.userId(staff) == staffId).findFirst();
         return profile.isPresent() && eligible(staffId, booking, profile.get());
+    }
+
+    public List<Long> pendingInvitationStaff(long bookingId, String startsAt, String deadline) {
+        return repository.pendingInvitationStaff(bookingId, startsAt, deadline);
     }
 
     private boolean eligible(long staffId, Map<String, Object> booking, Map<String, Object> profile) {

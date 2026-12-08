@@ -66,6 +66,17 @@ public class BookingEventDispatcherSqlRepository {
         return db.queryForList("SELECT match_notifications FROM staff_schedule_settings WHERE staff_id=?", type, args);
     }
 
+    public List<Long> pendingInvitationStaff(long bookingId, String startsAt, String deadline) {
+        return db.queryForList("""
+            SELECT a.staff_id FROM booking_assignments a JOIN bookings b ON b.id=a.booking_id
+            WHERE b.id=? AND b.booking_mode='MODE_A' AND b.status='STAFF_ASSIGNED'
+              AND b.pricing_confirmed AND (b.payment_method='CASH' OR b.payment_status='PAID')
+              AND a.status='ASSIGNED' AND b.staff_wait_state='WAITING'
+              AND b.starts_at=CAST(? AS timestamptz) AND b.starts_at>now()
+              AND b.staff_response_deadline=CAST(? AS timestamptz) AND b.staff_response_deadline>now()
+            """, Long.class, bookingId, startsAt, deadline);
+    }
+
     public int dispatchUpdateOutboxEvents3(Object... args) {
         return db.update("UPDATE outbox_events SET status='PUBLISHED',published_at=now() WHERE id=?", args);
     }

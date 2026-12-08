@@ -122,8 +122,70 @@ class JobEvidencePostgresTests {
   flow.progress("Bearer staff",booking,Map.of("status","IN_PROGRESS"));upload("AFTER","finished",after);assertEquals(2,count("booking_job_evidence"));
  }
  @Test void customerChatDeletionDoesNotDestroyAdminEvidence(){
-  upload("BEFORE","before",before);db.update("UPDATE conversations SET customer_trashed_at=now() WHERE id=?",conversation);chat.deletePermanently("Bearer customer",conversation);
-  assertTrue(chat.messages("Bearer customer",conversation).isEmpty());assertEquals(1,service.list("Bearer admin",booking).size());assertEquals(1,chat.messages("Bearer staff",conversation).size());
+  upload("BEFORE","before",before);upload("AFTER","after",after);
+  flow.progress("Bearer staff",booking,Map.of("status","COMPLETED","cashReceived",true));
+  db.update("UPDATE bookings SET completed_at=now()-interval '25 hours' WHERE id=?",booking);
+  chat.deletePermanently("Bearer customer",conversation);
+  assertTrue(chat.messages("Bearer customer",conversation).isEmpty());assertEquals(2,service.list("Bearer admin",booking).size());assertEquals(2,chat.messages("Bearer staff",conversation).size());
+ }
+ @Test void staffRemovalChangesReadinessAndPreservesCompletedEvidence() throws Exception {
+  long removed=((Number)upload("BEFORE","remove-before",before).get("id")).longValue();
+  long retained=((Number)upload("AFTER","retain-after",after).get("id")).longValue();
+  assertThrows(ResponseStatusException.class,()->service.remove("Bearer other-staff",booking,removed));
+  assertThrows(ResponseStatusException.class,()->service.remove("Bearer customer",booking,removed));
+  var endpoint=URI.create("http://localhost:"+port+"/api/v1/booking/bookings/"+booking+"/evidence/"+removed);
+  var request=HttpRequest.newBuilder(endpoint).header("Authorization","Bearer staff").DELETE().build();
+  assertEquals(204,HttpClient.newHttpClient().send(request,HttpResponse.BodyHandlers.discarding()).statusCode());
+  service.remove("Bearer staff",booking,removed);
+  assertEquals(1,service.list("Bearer admin",booking).size());
+  assertThrows(ResponseStatusException.class,()->service.original("Bearer customer",booking,removed));
+  assertNull(chat.messages("Bearer customer",conversation).getFirst().get("evidenceId"));
+  assertThrows(ResponseStatusException.class,()->flow.progress("Bearer staff",booking,Map.of("status","COMPLETED","cashReceived",true)));
+  upload("BEFORE","re-upload",before);
+  flow.progress("Bearer staff",booking,Map.of("status","COMPLETED","cashReceived",true));
+  assertThrows(ResponseStatusException.class,()->service.remove("Bearer staff",booking,retained));
+ }
+
+ @Test @EnabledIfEnvironmentVariable(named="EVIDENCE_CLOUD_TEST_VIDEO",matches=".+")
+ void cloudImageAndVideoRoundTripThroughBooking() throws Exception {
+  var video=java.nio.file.Files.readAllBytes(java.nio.file.Path.of(System.getenv("EVIDENCE_CLOUD_TEST_VIDEO")));
+  var image=Base64.getDecoder().decode(before);
+  var saved=new ArrayList<Long>();
+  try {
+   long photoId=cloudUpload("BEFORE","cloud-photo","image/png",image); saved.add(photoId);
+   long videoId=cloudUpload("AFTER","cloud-video","video/mp4",video); saved.add(videoId);
+   assertEquals(videoId,cloudUpload("AFTER","cloud-video","video/mp4",video));
+   assertEquals(2,service.list("Bearer admin",booking).size());
+   assertEquals(0,db.queryForObject("SELECT count(*) FROM booking_job_evidence WHERE booking_id=? AND (cloud_url IS NULL OR image_data IS NOT NULL)",Integer.class,booking));
+   for(var item:service.list("Bearer customer",booking)) assertCloudContent(item.get("thumbnailUrl").toString(),"image/");
+   assertCloudContent(service.original("Bearer customer",booking,photoId).get("url").toString(),"image/");
+   assertCloudContent(service.original("Bearer customer",booking,videoId).get("url").toString(),"video/");
+   assertEquals("video/mp4",chat.messages("Bearer customer",conversation).getLast().get("evidenceMimeType"));
+  } finally {
+   for(long id:saved) service.remove("Bearer staff",booking,id);
+   service.purgeRemovedMedia();
+   assertEquals(saved.size(),db.queryForObject("SELECT count(*) FROM booking_job_evidence WHERE booking_id=? AND cloud_purged_at IS NOT NULL",Integer.class,booking));
+  }
+ }
+
+ private long cloudUpload(String stage,String key,String mime,byte[] bytes) throws Exception {
+  String boundary="evidence-http-test";
+  String header="--"+boundary+"\r\nContent-Disposition: form-data; name=\"stage\"\r\n\r\n"+stage+
+      "\r\n--"+boundary+"\r\nContent-Disposition: form-data; name=\"requestKey\"\r\n\r\n"+key+
+      "\r\n--"+boundary+"\r\nContent-Disposition: form-data; name=\"file\"; filename=\"evidence\"\r\nContent-Type: "+mime+"\r\n\r\n";
+  var body=HttpRequest.BodyPublishers.concat(HttpRequest.BodyPublishers.ofString(header),HttpRequest.BodyPublishers.ofByteArray(bytes),
+      HttpRequest.BodyPublishers.ofString("\r\n--"+boundary+"--\r\n"));
+  var endpoint=URI.create("http://localhost:"+port+"/api/v1/booking/bookings/"+booking+"/evidence");
+  var result=HttpClient.newHttpClient().send(HttpRequest.newBuilder(endpoint).header("Authorization","Bearer staff")
+      .header("Content-Type","multipart/form-data; boundary="+boundary).POST(body).build(),HttpResponse.BodyHandlers.ofString());
+  assertEquals(200,result.statusCode(),result.body());
+  return json.readTree(result.body()).path("id").asLong();
+ }
+
+ private void assertCloudContent(String url,String contentType) throws Exception {
+  var response=HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create(url)).GET().build(),HttpResponse.BodyHandlers.discarding());
+  assertEquals(200,response.statusCode(),response.headers().firstValue("x-cld-error").orElse("Cloudinary delivery failed"));
+  assertTrue(response.headers().firstValue("Content-Type").orElse("").startsWith(contentType));
  }
  @Test void cashCompletionRequiresExplicitCollectionAndPersistsAudit(){
   upload("BEFORE","cash-before",before);upload("AFTER","cash-after",after);

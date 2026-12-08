@@ -7,7 +7,7 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class BookingWorkflowSqlRepository {
     public boolean completionEvidence(long assignment) {
-        return db.queryForObject("SELECT count(DISTINCT stage)=2 FROM booking_job_evidence WHERE assignment_id=?",Boolean.class,assignment);
+        return db.queryForObject("SELECT count(DISTINCT stage)=2 FROM booking_job_evidence WHERE assignment_id=? AND removed_at IS NULL",Boolean.class,assignment);
     }
 
     private final NativeQueryExecutor db;
@@ -107,7 +107,7 @@ public class BookingWorkflowSqlRepository {
     }
 
     public List<Map<String, Object>> assignmentViewFindBookingAssignments(Object... args) {
-        return db.queryForList("SELECT * FROM booking_assignments WHERE staff_id=? AND booking_id=? AND (status IN ('ACCEPTED','COMPLETED') OR (status='CANCELLED' AND (accepted_at IS NOT NULL OR cancellation_reason='Hết thời gian nhận đơn'))) ORDER BY id DESC LIMIT 1", args);
+        return db.queryForList("SELECT * FROM booking_assignments a WHERE staff_id=? AND booking_id=? AND " + STAFF_ASSIGNMENT_HISTORY + " ORDER BY id DESC LIMIT 1", args);
     }
 
     public <T> List<T> assignmentViewFindConversations(Class<T> type, Object... args) {
@@ -115,8 +115,16 @@ public class BookingWorkflowSqlRepository {
     }
 
     public List<Map<String, Object>> assignmentsFindBookings(Object... args) {
-        return db.queryForList("SELECT * FROM bookings WHERE id IN (SELECT booking_id FROM booking_assignments WHERE staff_id=? AND (status IN ('ACCEPTED','COMPLETED') OR (status='CANCELLED' AND (accepted_at IS NOT NULL OR cancellation_reason='Hết thời gian nhận đơn')))) ORDER BY starts_at DESC", args);
+        return db.queryForList("SELECT * FROM bookings WHERE id IN (SELECT booking_id FROM booking_assignments a WHERE staff_id=? AND " + STAFF_ASSIGNMENT_HISTORY + ") ORDER BY starts_at DESC", args);
     }
+
+    private static final String STAFF_ASSIGNMENT_HISTORY = """
+        (a.status IN ('ACCEPTED','COMPLETED') OR (a.status='CANCELLED' AND
+          (a.accepted_at IS NOT NULL OR a.cancellation_reason='Hết thời gian nhận đơn' OR EXISTS (
+            SELECT 1 FROM bookings b WHERE b.id=a.booking_id AND b.booking_mode='MODE_A'
+              AND b.cancelled_by_type='STAFF' AND b.cancelled_by=a.staff_id
+          ))))
+        """;
 
     public <T> T claimExistsBookingAssignments(Class<T> type, Object... args) {
         return db.queryForObject("SELECT EXISTS(SELECT 1 FROM booking_assignments WHERE booking_id=? AND staff_id=? AND status IN ('ACCEPTED','COMPLETED'))", type, args);
@@ -166,8 +174,12 @@ public class BookingWorkflowSqlRepository {
         return insert("INSERT INTO booking_status_histories(booking_id,old_status,new_status,changed_by,changed_by_type,reason) VALUES (?,?,?,?,?,?)", args);
     }
 
-    public long transitionInsertOutboxEvents(Object... args) {
-        return insert("INSERT INTO outbox_events(aggregate_type,aggregate_id,event_type,payload) VALUES ('BOOKING',?,?,CAST(? AS jsonb))", args);
+    public long transitionInsertOutboxEvents(Object bookingId, String status, String payload) {
+        return insert("""
+            INSERT INTO outbox_events(aggregate_type,aggregate_id,event_type,payload)
+            SELECT 'BOOKING', id, ?, CAST(? AS jsonb) || jsonb_build_object('staffWaitRound',staff_wait_round)
+            FROM bookings WHERE id=?
+            """, status, payload, bookingId);
     }
 
     public List<Map<String, Object>> progressFindBookingAssignmentsForUpdate(Object... args) {
@@ -229,7 +241,21 @@ public class BookingWorkflowSqlRepository {
     }
 
     public int cancelUpdateBookings(Object... args) {
-        return db.update("UPDATE bookings SET cancel_reason=?,cancelled_by=?,cancelled_by_type=?,cancelled_at=now() WHERE id=?", args);
+        return db.update("UPDATE bookings SET cancel_reason=?,cancelled_by=?,cancelled_by_type=?,cancelled_at=? WHERE id=?", args);
+    }
+
+    public List<String> activeCancellationAssignments(long booking, long staff) {
+        return db.queryForList("""
+            SELECT status FROM booking_assignments WHERE booking_id=? AND staff_id=?
+            AND (status='ASSIGNED' OR (status='ACCEPTED' AND execution_status IN ('ACCEPTED','EN_ROUTE')))
+            """, String.class, booking, staff);
+    }
+
+    public int countStaffCancellations(long staff, java.time.OffsetDateTime start, java.time.OffsetDateTime end) {
+        return db.queryForObject("""
+            SELECT count(*) FROM bookings WHERE booking_mode='MODE_A' AND cancelled_by_type='STAFF'
+            AND cancelled_by=? AND cancelled_at>=? AND cancelled_at<?
+            """, Integer.class, staff, start, end);
     }
 
     public int cancelUpdateBookings2(Object... args) {
@@ -260,10 +286,6 @@ public class BookingWorkflowSqlRepository {
 
     public long incidentInsertBookingIncidents(Object... args) {
         return insert("INSERT INTO booking_incidents(booking_id,reporter_id,reporter_role,reason) VALUES (?,?,?,?)", args);
-    }
-
-    public int rejectUpdateBookingAssignments(Object... args) {
-        return db.update("UPDATE booking_assignments SET status='REJECTED',rejected_at=now() WHERE booking_id=? AND staff_id=? AND status='ASSIGNED'", args);
     }
 
     public <T> T createReviewExistsBookingAssignments(Class<T> type, Object... args) {
