@@ -41,6 +41,14 @@ public class AiConversationSqlRepository {
         db.update("UPDATE ai_conversations SET pending_draft_switch=CAST(? AS jsonb) WHERE id=?", proposal, conversation);
     }
 
+    public String pendingRebook(long conversation) {
+        return db.queryForObject("SELECT pending_rebook::text FROM ai_conversations WHERE id=?", String.class, conversation);
+    }
+
+    public void setPendingRebook(long conversation, String state) {
+        db.update("UPDATE ai_conversations SET pending_rebook=CAST(? AS jsonb) WHERE id=?", state, conversation);
+    }
+
     public List<Map<String, Object>> conversationsFindAiConversations(Object... args) {
         return db.queryForList("SELECT id,title,status,started_at AS \"startedAt\" FROM ai_conversations WHERE customer_id=? AND audience='CUSTOMER' AND status='ACTIVE' ORDER BY id DESC", args);
     }
@@ -158,6 +166,6 @@ public class AiConversationSqlRepository {
         db.update("DELETE FROM ai_chat_turns WHERE conversation_id=?", conversation);
         db.update("DELETE FROM ai_messages WHERE conversation_id=?", conversation);
         db.update("DELETE FROM booking_drafts WHERE conversation_id=? AND customer_id=?", conversation, customer);
-        db.update("UPDATE ai_conversations SET status='ENDED',ended_at=COALESCE(ended_at,now()),pending_draft_switch=NULL WHERE id=?", conversation);
+        db.update("UPDATE ai_conversations SET status='ENDED',ended_at=COALESCE(ended_at,now()),pending_draft_switch=NULL,pending_rebook=NULL WHERE id=?", conversation);
     }
 }

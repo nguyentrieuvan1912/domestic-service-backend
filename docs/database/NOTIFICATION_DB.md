@@ -2,7 +2,7 @@
 
 Ngày chuẩn bị schema: 15/10/2026. PostgreSQL `notification_db` thuộc `notification-service`,
 có role riêng `notification_app`. ID dùng BIGINT tự tăng, thời điểm dùng TIMESTAMPTZ,
-payload dùng JSONB. Schema được quản lý bằng Flyway V1/V2, không có dữ liệu seed.
+payload dùng JSONB. Schema được quản lý bằng Flyway V1–V3, không có dữ liệu seed.
 
 ## Các bảng
 
@@ -12,6 +12,7 @@ payload dùng JSONB. Schema được quản lý bằng Flyway V1/V2, không có 
 | notifications | Thông báo cho một người dùng: loại, tiêu đề, nội dung, tham chiếu nghiệp vụ, payload, created_at, read_at | 0..1 sự kiện → mỗi thông báo; 1 thông báo → 0..* deliveries |
 | notification_devices | Thiết bị/điểm nhận push thuộc người dùng; lưu device_key, platform, provider, push_token, trạng thái | 1 thiết bị → 0..* deliveries |
 | notification_deliveries | Trạng thái gửi qua IN_APP hoặc PUSH: lần thử, mã provider, lỗi, lịch thử lại, thời điểm gửi/nhận | Thuộc đúng 1 notification; PUSH thuộc 1 device, IN_APP không có device |
+| expo_push_dispatches | Sổ gửi Expo đang sử dụng. Lưu yêu cầu đã nhận, mã HTTP, ticket, lỗi và receipt theo ID delivery của Identity và số lần thử | ID delivery tham chiếu logic sang Identity |
 | service_schema_metadata | Tên owning service và thời điểm khởi tạo schema | Bảng hạ tầng độc lập |
 | flyway_schema_history | Lịch sử migration, checksum và kết quả thực thi | Bảng hạ tầng do Flyway quản lý |
 
@@ -24,19 +25,24 @@ Không lưu cả is_read và read_at: isRead được suy ra từ read_at. Trạ
 bắt buộc có timestamp phù hợp; bản ghi PENDING không chứng minh đã gửi thành công.
 Push token là dữ liệu riêng tư, không đưa vào ảnh minh họa dữ liệu, log hoặc báo cáo.
 
-## Trạng thái hiện tại và chuyển đổi
+## Luồng gửi đang sử dụng
 
-Đã chuẩn bị database, role, schema, service nền chạy Flyway và health; chưa có API nghiệp vụ,
-consumer/worker, FCM/Expo adapter, xác thực người nhận hoặc lịch nhắc việc trong service mới.
-Không có route Gateway cho service mới ở giai đoạn schema-only; system/info gọi trực tiếp 8087.
+Booking và Finance vẫn gửi sự kiện đến Identity. Identity sở hữu inbox, trạng thái đọc, đăng ký
+thiết bị, quyền theo phiên và lịch kiểm tra push. Khi `EXPO_PUSH_ENABLED=true`, Identity gọi
+Notification Service qua HTTP nội bộ với `X-Service-Key`. Service này gọi Expo và sử dụng
+`EXPO_PUSH_ACCESS_TOKEN` nếu được cấu hình. Gateway tiếp tục cung cấp API inbox và đăng ký thiết bị
+qua Identity, còn API nội bộ của Notification Service chỉ gọi trực tiếp.
 
-API `/api/v1/identity/notifications` và producer Booking/Finance vẫn dùng `identity_db.notifications`.
-Không di chuyển/xóa dữ liệu hoặc thay đổi Mobile/Web trong bước chuẩn bị schema này. Hai database
-chưa được đồng bộ, không coi notifications mới là nguồn dữ liệu đang vận hành.
+Notification Service ghi khóa `(identity_delivery_id, attempt)` vào `expo_push_dispatches`
+trước khi gửi và trả kết quả đã lưu khi Identity thử lại cùng yêu cầu. HTTP 429 cho phép
+thử lại với số lần thử mới. Nếu chưa rõ Expo đã nhận request hay chưa, lần gửi đó được
+ghi nhận là không xác định. Service tiếp tục tra receipt cho các ticket được tạo trước
+đợt chuyển và đối chiếu kết quả theo ticket. Một receipt thành công là xác nhận của
+nhà cung cấp, còn việc hiện thông báo phụ thuộc thiết bị.
 
-Khi triển khai tách service: chốt contract xác thực/event, chuyển dữ liệu thật giữ người nhận,
-trạng thái đọc và khóa chống trùng; cập nhật Gateway/producer/client; kiểm tra đối soát rồi
-mới ngừng bảng cũ bằng migration tiếp theo. Tránh duy trì hai nguồn ghi độc lập.
+Bốn bảng nghiệp vụ V2 đã chuẩn bị cho phương án chuyển toàn bộ inbox. Lịch sử và trạng thái
+đọc hiện có tiếp tục nằm trong Identity. Bảng V3 ghi kết quả gửi Expo độc lập theo ID tham chiếu
+và không chứa push token hoặc nội dung thông báo.
 
 ## Chạy trên volume hiện có
 
@@ -69,5 +75,5 @@ trong khi **notification_deliveries** ghi nhận kênh gửi, trạng thái, s�
 Các khóa ngoại liên kết sự kiện, thông báo và thiết bị, đồng thời bảo đảm delivery thuộc
 đúng người nhận. Hai bảng **flyway_schema_history** và **service_schema_metadata** phục vụ
 quản lý cấu trúc database. Tham chiếu người dùng được lưu bằng định danh do Identity quản lý,
-không tạo khóa ngoại xuyên database. Schema đã được chuẩn bị trước; tích hợp gửi thông báo
-và chuyển luồng hiện tại từ Identity sang Notification Service thuộc giai đoạn triển khai tiếp theo.
+không tạo khóa ngoại xuyên database. Trong luồng hiện tại, **expo_push_dispatches** là bảng
+Notification Service dùng để ghi kết quả gửi và receipt từ Expo. Identity lưu inbox và trạng thái đọc.

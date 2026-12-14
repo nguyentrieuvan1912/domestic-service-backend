@@ -10,6 +10,8 @@ import java.util.Locale;
 import java.util.StringJoiner;
 import java.util.concurrent.Semaphore;
 import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.HttpStatus;
@@ -26,6 +28,7 @@ import tools.jackson.databind.JsonNode;
 
 @Service
 public class AiTranscriptionService {
+    private static final Logger LOG = LoggerFactory.getLogger(AiTranscriptionService.class);
     private static final int MAX_BYTES = 2 * 1024 * 1024;
     private static final Pattern GROCERY_SERVICE = Pattern.compile(
         "(?iu)(?<![\\p{L}\\p{M}])(đi\\s+)chờ(?=\\s+hộ(?![\\p{L}\\p{M}]))");
@@ -33,16 +36,29 @@ public class AiTranscriptionService {
         "(?iu)^((?:(?:tôi|mình|em|anh|chị)\\s+)?(?:(?:muốn|cần)\\s+)?đi\\s+)chờ((?:\\s+(?:ạ|nhé))?[.!?…]*)$");
     private static final Pattern SPLIT_SERVICE_WORD = Pattern.compile(
         "(?iu)(?<![\\p{L}\\p{M}])(d ?ịch) (v ?ụ)(?![\\p{L}\\p{M}])");
+    private static final Pattern REBOOK_HOMOPHONE = Pattern.compile(
+        "(?iu)^((?:vui lòng\\s+)?đặt\\s+cho\\s+(?:tôi|tui|mình|em|anh|chị)\\s+)loại"
+            + "(?=\\s+dịch\\s+vụ\\s+gần\\s+nhất(?:\\s+đã\\s+(?:dùng|đặt|hoàn\\s+thành))?"
+            + "(?:\\s+(?:ạ|nhé|nha|nghen))?[.!?…]*$)");
     private final RestClient whisper;
+    private final RestClient vietnamese;
     private final boolean fullContext;
     private final Semaphore available = new Semaphore(1);
 
     public AiTranscriptionService(@Value("${AI_TRANSCRIPTION_URL:}") String baseUrl,
+                                  @Value("${AI_VIETNAMESE_TRANSCRIPTION_URL:}") String vietnameseUrl,
                                   @Value("${AI_TRANSCRIPTION_FULL_CONTEXT:false}") boolean fullContext) {
-        var factory = new JdkClientHttpRequestFactory(HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(4)).build());
-        factory.setReadTimeout(Duration.ofSeconds(55));
-        whisper = baseUrl.isBlank() ? null : RestClient.builder().baseUrl(baseUrl.strip()).requestFactory(factory).build();
+        whisper = client(baseUrl, 4, 45);
+        vietnamese = client(vietnameseUrl, 1, 8);
         this.fullContext = fullContext;
+    }
+
+    private static RestClient client(String url, int connectSeconds, int readSeconds) {
+        if (url.isBlank()) return null;
+        var factory = new JdkClientHttpRequestFactory(HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(connectSeconds)).build());
+        factory.setReadTimeout(Duration.ofSeconds(readSeconds));
+        return RestClient.builder().baseUrl(url.strip()).requestFactory(factory).build();
     }
 
     public String transcribe(MultipartFile audio) {
@@ -50,13 +66,50 @@ public class AiTranscriptionService {
         if (audio.getSize() > MAX_BYTES) {
             throw new ResponseStatusException(HttpStatus.CONTENT_TOO_LARGE, "Bản thu âm vượt quá 2 MB.");
         }
-        if (whisper == null) throw unavailable();
+        if (vietnamese == null && whisper == null) throw unavailable();
         if (!available.tryAcquire()) {
             throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Đang xử lý một bản thu âm khác. Bạn thử lại sau nhé.");
         }
         try {
             byte[] data = audio.getBytes();
             String extension = extension(data);
+            if (vietnamese != null) {
+                String text = transcribeVietnamese(data);
+                if (text != null) return correctRebookHomophone(text);
+            }
+            if (whisper == null) throw unavailable();
+            return correctRebookHomophone(transcribeWhisper(data, extension));
+        } catch (IOException failure) {
+            throw unavailable();
+        } finally {
+            available.release();
+        }
+    }
+
+    static String correctRebookHomophone(String text) {
+        return REBOOK_HOMOPHONE.matcher(text).replaceFirst("$1lại");
+    }
+
+    private String transcribeVietnamese(byte[] data) {
+        try {
+            var result = vietnamese.post().uri("/transcribe").contentType(MediaType.APPLICATION_OCTET_STREAM)
+                .body(data).retrieve().body(JsonNode.class);
+            if (result != null && result.path("text").isTextual()) {
+                String text = result.path("text").asText().strip();
+                if (!text.isEmpty() && text.length() <= 4000) return text;
+            }
+            LOG.warn("Vietnamese transcription returned an invalid response");
+        } catch (RestClientResponseException failure) {
+            if (failure.getStatusCode().value() == 422) throw unclearSpeech();
+            LOG.warn("Vietnamese transcription unavailable (HTTP {})", failure.getStatusCode().value());
+        } catch (RestClientException failure) {
+            LOG.warn("Vietnamese transcription unavailable ({})", failure.getClass().getSimpleName());
+        }
+        return null;
+    }
+
+    private String transcribeWhisper(byte[] data, String extension) {
+        try {
             var multipart = new LinkedMultiValueMap<String, Object>();
             multipart.add("file", new ByteArrayResource(data) {
                 @Override public String getFilename() { return "recording." + extension; }
@@ -79,10 +132,8 @@ public class AiTranscriptionService {
                 throw bad("Chưa nghe rõ lời nói hoặc không đọc được bản thu âm. Bạn thử thu lại nhé.");
             }
             throw unavailable();
-        } catch (IOException | RestClientException failure) {
+        } catch (RestClientException failure) {
             throw unavailable();
-        } finally {
-            available.release();
         }
     }
 

@@ -1,7 +1,7 @@
 # Domestic Service Backend
 
 Backend monorepo cho nhóm 2 người. Mobile và Web giữ repo riêng.
-Nền tảng hiện tại có cấu hình chạy được, 70 bảng domain/kỹ thuật và dữ liệu demo local đã có từ trước. Identity V11 bổ sung danh mục 168 phường/xã/đặc khu TP.HCM chính thức, dùng chung cho địa chỉ Customer và khu vực Staff. Notification có 4 bảng chuẩn bị trước, chưa chuyển chức năng thông báo đang chạy trong Identity.
+Nền tảng có cấu hình chạy local và dữ liệu demo từ trước. Identity V11 bổ sung danh mục 168 phường/xã/đặc khu TP.HCM chính thức cho địa chỉ Customer và khu vực Staff. Identity quản lý inbox, thiết bị và hàng đợi. Notification Service gửi yêu cầu đến Expo Push, tra cứu receipt và ghi kết quả vào `notification_db`.
 Đã có API đọc Catalog (danh mục, tìm/lọc/phân trang, chi tiết dịch vụ) và tích hợp Web/Mobile.
 Đã nối Web với Identity: đăng ký/đăng nhập khách hàng và admin, quản lý trạng thái khách hàng, xét duyệt ứng viên và cấp tài khoản Staff.
 Đã nối luồng Customer/Staff mobile và Admin web: quote, booking, lịch/nhận ca, tiến độ, chat, đánh giá, thông báo, CRUD Catalog/Promo, kiểm duyệt và Finance ghi sổ/quyết toán tiền mặt. Xem [phạm vi thực tế theo V5](docs/api-contracts/operations-v5.md).
@@ -43,7 +43,7 @@ Docker build tự biên dịch Java bằng Maven Wrapper; không cần build tr�
 | booking-service | 8083 | booking_db | Người 2 |
 | finance-service | 8084 | finance_db | Người 1 |
 | ai-assistant-service | 8085 | ai_db | Người 2 |
-| notification-service (schema/health) | 8087 | notification_db | Người 1 |
+| notification-service (gửi Expo Push, receipt) | 8087 | notification_db | Người 1 |
 | PostgreSQL | 5433 | 6 database | Cấu hình chung / Người 1 |
 
 Trong Docker, từng app dùng cổng 8080 và PostgreSQL dùng 5432.
@@ -55,8 +55,8 @@ Mobile/Web gọi Gateway, không gọi service trực tiếp. Emulator hoặc đ
 
 ```powershell
 .\scripts\dev.ps1 infra     # Chỉ PostgreSQL; chạy Java bằng IDE để debug
-.\scripts\dev.ps1 person1   # Gateway + Identity + Catalog + Finance
-.\scripts\dev.ps1 person2   # Gateway + Identity + Catalog + Booking + AI
+.\scripts\dev.ps1 person1   # Gateway + Identity + Catalog + Finance + Notification
+.\scripts\dev.ps1 person2   # Gateway + Identity + Catalog + Booking + AI + Notification
 .\scripts\dev.ps1 all       # Toàn bộ backend trong Docker
 .\scripts\dev.ps1 check     # Maven verify trên máy, cần JDK 21
 .\scripts\dev.ps1 stop      # Dừng container, giữ dữ liệu

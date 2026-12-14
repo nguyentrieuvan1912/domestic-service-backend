@@ -1,9 +1,17 @@
 services:
+  ai-assistant-service:
+    extends:
+      file: compose.voice-vi.yml
+      service: ai-assistant-service
+  voice-vi:
+    extends:
+      file: compose.voice-vi.yml
+      service: voice-vi
   whisper-voice:
     image: ghcr.io/ggml-org/whisper.cpp:main-cuda@sha256:6bd0c2e2778fc749ce97812e420cf9b4e96f2b5978ae3facfcf82d02636f6077
     gpus: all
     environment:
       WHISPER_VOICE_DEVICE: cuda
-      WHISPER_VOICE_MODEL: ${WHISPER_VOICE_MODEL:-large-v3-q5_0}
+      WHISPER_VOICE_MODEL: ${WHISPER_VOICE_MODEL:-large-v3-turbo-q5_0}
       WHISPER_VOICE_BEAM_SIZE: "5"
       CUDA_CACHE_PATH: /models/.cuda-cache

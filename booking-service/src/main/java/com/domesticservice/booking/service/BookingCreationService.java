@@ -34,6 +34,12 @@ public class BookingCreationService {
     }
 
     public Map<String, Object> create(String token, Map<String, Object> body) {
+        return create(token, body, null);
+    }
+
+    private record ConfirmedRebook(long total, long duration) {}
+
+    private Map<String, Object> create(String token, Map<String, Object> body, ConfirmedRebook confirmation) {
         long customer = ServiceHttpClient.userId(ops.actor(token, "CUSTOMER"));
         String key = text(body, "requestKey", 160, true), hash = digest(json.writeValueAsString(body));
         var retry = repository.createFindBookings(customer, key);
@@ -54,9 +60,14 @@ public class BookingCreationService {
             throw error(HttpStatus.BAD_REQUEST, "Hình thức đặt không hợp lệ.");
         long addressId = num(body, "addressId", 0, 1, Long.MAX_VALUE);
         var address = ops.identityClient().get("/api/v1/identity/customer/addresses/" + addressId, token);
+        requireExpectedAddress(body, address);
         requireSupportedAddress(address);
         @SuppressWarnings("unchecked")
         var quote = (Map<String, Object>) ops.catalogClient().call("POST", "/api/v1/catalog/quotes", token, body);
+        if (confirmation != null && (confirmation.total() != ((Number) quote.get("totalAmount")).longValue()
+            || confirmation.duration() != ((Number) quote.get("durationMinutes")).longValue())) {
+            throw error(HttpStatus.CONFLICT, "Giá hoặc thời lượng đã thay đổi. Vui lòng xem lại báo giá trước khi xác nhận.");
+        }
         Instant end = start.plusSeconds(((Number) quote.get("durationMinutes")).longValue() * 60);
         validateWindow(start, end, true);
         @SuppressWarnings("unchecked")
@@ -119,6 +130,71 @@ public class BookingCreationService {
             throw ex;
         }
         return flow.detail(token, id);
+    }
+
+    public Map<String, Object> rebookPreview(String token, long sourceId, Map<String, Object> input) {
+        var body = rebookSelection(token, sourceId, input);
+        Instant start = parseTime(body.get("startsAt").toString());
+        CustomerBookingTimePolicy.validate(start, Instant.now());
+        var address = ops.identityClient().get("/api/v1/identity/customer/addresses/" + body.get("addressId"), token);
+        requireExpectedAddress(body, address);
+        requireSupportedAddress(address);
+        @SuppressWarnings("unchecked")
+        var quote = (Map<String, Object>) ops.catalogClient().call("POST", "/api/v1/catalog/quote-preview", token, body);
+        validateWindow(start, start.plusSeconds(((Number) quote.get("durationMinutes")).longValue() * 60), true);
+        return quote;
+    }
+
+    public Map<String, Object> rebook(String token, long sourceId, Map<String, Object> input) {
+        var body = rebookSelection(token, sourceId, input);
+        body.put("requestKey", text(input, "requestKey", 160, true));
+        long total = num(input, "expectedTotalAmount", -1, 0, Long.MAX_VALUE);
+        long duration = num(input, "expectedDurationMinutes", -1, 30, 720);
+        body.put("expectedTotalAmount", total);
+        body.put("expectedDurationMinutes", duration);
+        return create(token, body, new ConfirmedRebook(total, duration));
+    }
+
+    private Map<String, Object> rebookSelection(String token, long sourceId, Map<String, Object> input) {
+        ops.actor(token, "CUSTOMER");
+        var source = flow.detail(token, sourceId);
+        if (!"COMPLETED".equals(source.get("status")))
+            throw error(HttpStatus.CONFLICT, "Chỉ có thể đặt lại từ đơn đã hoàn thành.");
+        var snapshot = asMap(source.get("service"));
+        var configuration = asMap(snapshot.get("configuration"));
+        var answers = asMap(snapshot.get("answers"));
+        var body = new LinkedHashMap<String, Object>();
+        for (String field : List.of("serviceId", "packageId", "requiredStaffCount", "notes")) {
+            body.put(field, source.get(field));
+        }
+        body.put("sourceBookingId", sourceId);
+        body.put("quantity", snapshot.getOrDefault("quantity", configuration.getOrDefault("acQuantity", 1)));
+        body.put("configuration", configuration);
+        body.put("answers", answers);
+        body.put("addOnIds", maps(source.get("addOns")).stream().map(row -> row.get("addOnId")).toList());
+        body.put("relatedServiceIds", maps(snapshot.getOrDefault("relatedServices", List.of())).stream().map(row -> row.get("id")).toList());
+        body.put("promotionCode", Boolean.TRUE.equals(input.get("usePreviousPromotion")) ? source.get("promotionCode") : "");
+        body.put("startsAt", text(input, "startsAt", 50, true));
+        body.put("addressId", num(input, "addressId", 0, 1, Long.MAX_VALUE));
+        if (input.get("expectedAddress") != null) {
+            body.put("expectedAddress", text(input, "expectedAddress", 1000, true));
+        }
+        body.put("mode", "MODE_B");
+        String method = text(input, "paymentMethod", 30, true);
+        if (!List.of("CASH", "BANK_TRANSFER_QR", "WALLET").contains(method))
+            throw error(HttpStatus.BAD_REQUEST, "Phương thức thanh toán không hợp lệ.");
+        body.put("paymentMethod", method);
+        return body;
+    }
+
+    private static void requireExpectedAddress(Map<String, Object> request, Map<String, Object> address) {
+        if (request.get("expectedAddress") instanceof String expected && !expected.equals(address.get("fullAddress")))
+            throw error(HttpStatus.CONFLICT, "Địa chỉ đã thay đổi. Vui lòng xác nhận lại địa chỉ trước khi đặt.");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> asMap(Object value) {
+        return value instanceof Map<?, ?> map ? (Map<String, Object>) map : Map.of();
     }
 
     public List<Map<String, Object>> staffSearch(String token, Long service, long addressId, String startsAt, int minutes) {

@@ -89,13 +89,14 @@ class AiConversationBenchmarkTests {
         identity.start();
         String identityUrl = "http://127.0.0.1:" + identity.getAddress().getPort();
         String catalogUrl = "http://127.0.0.1:8082";
-        var tools = new AiBusinessTools(catalogUrl, identityUrl, identityUrl, json, recommendations);
+        var tools = new AiBusinessTools(catalogUrl, identityUrl, identityUrl, identityUrl, json, recommendations);
         var provider = new OllamaChatProvider("http://127.0.0.1:11434",
             System.getenv().getOrDefault("OLLAMA_MODEL", "qwen3:8b"), tools, json, knowledge);
         drafts = new AiBookingDraftService(draftRepository, conversations, transactions, json, identityUrl, catalogUrl);
-        service = new AiConversationService(conversations, provider, transactions, drafts, identityUrl);
+        var rebook = new AiRebookService(tools, json, identityUrl, identityUrl);
+        service = new AiConversationService(conversations, provider, transactions, drafts, rebook, identityUrl);
         var offlineProvider = new OllamaChatProvider("http://127.0.0.1:1", "unused", tools, json, knowledge);
-        fastAnswersOnly = new AiConversationService(conversations, offlineProvider, transactions, drafts, identityUrl);
+        fastAnswersOnly = new AiConversationService(conversations, offlineProvider, transactions, drafts, rebook, identityUrl);
     }
 
     @TestFactory

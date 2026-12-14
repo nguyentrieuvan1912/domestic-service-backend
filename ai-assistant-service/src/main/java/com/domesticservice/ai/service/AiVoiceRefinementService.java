@@ -80,6 +80,7 @@ public class AiVoiceRefinementService {
     }
 
     static Result accept(String original, String candidate, List<String> services) {
+        candidate = AiTranscriptionService.correctRebookHomophone(candidate);
         if (!NUMBER.matcher(original).results().map(match -> match.group()).toList()
             .equals(NUMBER.matcher(candidate).results().map(match -> match.group()).toList())) return unchanged(original);
         String[] before = words(original);

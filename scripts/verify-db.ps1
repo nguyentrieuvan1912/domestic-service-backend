@@ -44,13 +44,13 @@ try {
     Write-Output "CommunityPost persistence and ownership OK (test changes rolled back)"
     $notificationTables = @(docker compose exec -T postgres psql -U $dbAdmin -d notification_db -At -c "SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename NOT IN ('service_schema_metadata','flyway_schema_history') ORDER BY tablename;")
     if ($LASTEXITCODE -ne 0) { throw 'notification_db is missing; prepare it and start notification-service' }
-    if (Compare-Object @('notification_deliveries','notification_devices','notification_events','notifications') $notificationTables) { throw 'Unexpected notification table inventory' }
-    $notificationMigrations = docker compose exec -T postgres psql -U $dbAdmin -d notification_db -At -c "SELECT count(*) FROM flyway_schema_history WHERE success AND version IN ('1','2');"
-    if ($LASTEXITCODE -ne 0 -or [int]$notificationMigrations -ne 2) { throw 'Notification Flyway migrations are missing' }
+    if (Compare-Object @('expo_push_dispatches','notification_deliveries','notification_devices','notification_events','notifications') $notificationTables) { throw 'Unexpected notification table inventory' }
+    $notificationMigrations = docker compose exec -T postgres psql -U $dbAdmin -d notification_db -At -c "SELECT count(*) FROM flyway_schema_history WHERE success AND version IN ('1','2','3');"
+    if ($LASTEXITCODE -ne 0 -or [int]$notificationMigrations -ne 3) { throw 'Notification Flyway migrations are missing' }
     foreach ($check in @('numeric-ids','notification')) {
         Get-Content -Raw "scripts/db-checks/$check.sql" |
             docker compose exec -T postgres psql -U $dbAdmin -d notification_db -v ON_ERROR_STOP=1 -q
         if ($LASTEXITCODE -ne 0) { throw "Notification $check checks failed" }
     }
-    Write-Output 'notification_db : 4 domain tables, Flyway, persistence, deduplication and device ownership OK (rolled back)'
+    Write-Output 'notification_db : 5 domain tables, Flyway, ownership and delivery deduplication OK (rolled back)'
 } finally { Pop-Location }

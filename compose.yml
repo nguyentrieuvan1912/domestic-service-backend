@@ -37,7 +37,7 @@ services:
         SERVICE: identity-service
     environment:
       EXPO_PUSH_ENABLED: ${EXPO_PUSH_ENABLED:-false}
-      EXPO_PUSH_ACCESS_TOKEN: ${EXPO_PUSH_ACCESS_TOKEN:-}
+      NOTIFICATION_SERVICE_URL: http://notification-service:8080
       CLOUDINARY_CLOUD_NAME: ${CLOUDINARY_CLOUD_NAME:-}
       CLOUDINARY_API_KEY: ${CLOUDINARY_API_KEY:-}
       CLOUDINARY_API_SECRET: ${CLOUDINARY_API_SECRET:-}
@@ -257,6 +257,8 @@ services:
       args:
         SERVICE: notification-service
     environment:
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
+      EXPO_PUSH_ACCESS_TOKEN: ${EXPO_PUSH_ACCESS_TOKEN:-}
       SERVER_PORT: 8080
       DB_HOST: postgres
       DB_PORT: 5432

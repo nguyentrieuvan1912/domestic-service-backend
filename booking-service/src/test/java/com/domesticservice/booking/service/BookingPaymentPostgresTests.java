@@ -36,15 +36,19 @@ class BookingPaymentPostgresTests {
  static class Peer {
   final HttpServer server;final ObjectMapper json;
   long customer,staff;volatile long paid,refunded;volatile boolean available=true;
+  volatile Map<?, ?> lastQuoteBody;
   Peer(ObjectMapper json)throws Exception{this.json=json;server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);server.createContext("/",x->{
    String path=x.getRequestURI().getPath();Object response;
    if(path.contains("customer-payments"))response=Map.of("paidAmount",paid,"refundedAmount",refunded);
-   else if(path.contains("auth/me"))response=("Bearer "+staff).equals(x.getRequestHeaders().getFirst("Authorization"))?Map.of("id",staff,"role","STAFF"):Map.of("id",customer,"role","CUSTOMER");
+   else if(path.contains("auth/me"))response=("Bearer "+staff).equals(x.getRequestHeaders().getFirst("Authorization"))?Map.of("id",staff,"role","STAFF"):Map.of("id","Bearer other".equals(x.getRequestHeaders().getFirst("Authorization"))?customer+1:customer,"role","CUSTOMER");
    else if(path.contains("administrative-units"))response=Map.of("items",List.of(Map.of("name","Phường Sài Gòn")));
    else if(path.contains("staff-directory"))response=available?List.of(Map.of("id",staff,"isOnline",true,"staffStatus","AVAILABLE","fullName","Test staff")):List.of();
-   else if(path.contains("addresses"))response=Map.of("id",customer,"city","Ho Chi Minh","ward","Payment test ward");
+   else if(path.contains("addresses"))response=Map.of("id",customer,"city","Ho Chi Minh","ward","Payment test ward","fullAddress","Previous address");
    else if(path.endsWith("consume"))response=Map.of("consumed",true);
-   else response=Map.of("id",customer,"serviceId",customer,"packageId",customer,"durationMinutes",60,"baseAmount",10000,"addOnAmount",0,"discountAmount",0,"totalAmount",10000,"snapshot",Map.of("requiredStaffCount",1,"addOns",List.of(),"name","Payment test service"));
+   else {
+    if(path.endsWith("/quotes") || path.endsWith("/quote-preview")) lastQuoteBody=json.readValue(x.getRequestBody(),Map.class);
+    response=Map.of("id",customer,"serviceId",customer,"packageId",customer,"durationMinutes",60,"baseAmount",10000,"addOnAmount",0,"discountAmount",0,"totalAmount",10000,"snapshot",Map.of("requiredStaffCount",1,"addOns",List.of(),"name","Payment test service"));
+   }
    byte[] bytes=json.writeValueAsBytes(response);x.getResponseHeaders().set("Content-Type","application/json");x.sendResponseHeaders(200,bytes.length);x.getResponseBody().write(bytes);x.close();
   });server.start();}
   String url(){return "http://127.0.0.1:"+server.getAddress().getPort();}public void stop(){server.stop(0);}
@@ -75,6 +79,46 @@ class BookingPaymentPostgresTests {
  @Test void cancellationBeforePaymentCannotBeReopenedByLateReceipt(){long id=id(create("WALLET"));flow.cancel(token(),id,Map.of("reason","Cancel before paying"));peer.paid=10000;bridge.reconcile(id);assertEquals("CANCELLED",status(id));peer.refunded=10000;bridge.reconcile(id);peer.refunded=0;bridge.reconcile(id);assertEquals("REFUNDED",db.queryForObject("SELECT payment_status FROM bookings WHERE id=?",String.class,id));}
  @Test void databaseRejectsAcceptanceBeforePayment(){long id=id(create("BANK_TRANSFER_QR"));assertThrows(org.springframework.dao.DataIntegrityViolationException.class,()->db.update("INSERT INTO booking_assignments(booking_id,staff_id,status) VALUES (?,?,'ACCEPTED')",id,staff));assertEquals(0,db.queryForObject("SELECT count(*) FROM booking_assignments WHERE booking_id=? AND status='ACCEPTED'",Integer.class,id));}
  @Test void cashKeepsExistingMatchingFlow(){assertEquals("MATCHING",create("CASH").get("status"));}
+ @Test void rebookChecksOwnerAndPriceThenPersistsOnlyOneNewOrder() {
+  long source = id(create("CASH"));
+  var selection = Map.<String, Object>of("startsAt", start.plus(Duration.ofDays(1)).toString(), "addressId", customer,
+   "paymentMethod", "CASH", "expectedAddress", "Previous address");
+  assertEquals(409, assertThrows(ResponseStatusException.class, () ->
+   creation.rebookPreview(token(), source, selection)).getStatusCode().value());
+  db.update("""
+   UPDATE bookings SET status='COMPLETED', notes='Bring supplies',
+   service_snapshot=service_snapshot || '{"quantity":2,"answers":{"rooms":2},"relatedServices":[{"id":9}]}'::jsonb
+   WHERE id=?
+   """, source);
+  assertEquals(404, assertThrows(ResponseStatusException.class, () ->
+   creation.rebookPreview("Bearer other", source, selection)).getStatusCode().value());
+  assertEquals(source, id(flow.latestCompleted(token())));
+  assertEquals(404, assertThrows(ResponseStatusException.class, () -> flow.latestCompleted("Bearer other")).getStatusCode().value());
+  var staleAddress = new LinkedHashMap<>(selection);
+  staleAddress.put("expectedAddress", "Edited address");
+  assertEquals(409, assertThrows(ResponseStatusException.class, () ->
+   creation.rebookPreview(token(), source, staleAddress)).getStatusCode().value());
+  var quote = creation.rebookPreview(token(), source, selection);
+  assertEquals(2, peer.lastQuoteBody.get("quantity"));
+  assertEquals(Map.of("rooms", 2), peer.lastQuoteBody.get("answers"));
+  assertEquals(List.of(9), peer.lastQuoteBody.get("relatedServiceIds"));
+  assertEquals("Bring supplies", peer.lastQuoteBody.get("notes"));
+  var confirmation = new LinkedHashMap<String, Object>(selection);
+  confirmation.put("expectedDurationMinutes", quote.get("durationMinutes"));
+  confirmation.put("expectedTotalAmount", 1);
+  confirmation.put("requestKey", "rebook-test-" + customer);
+  assertEquals(409, assertThrows(ResponseStatusException.class, () ->
+   creation.rebook(token(), source, confirmation)).getStatusCode().value());
+  assertEquals(1, db.queryForObject("SELECT count(*) FROM bookings WHERE customer_id=?", Integer.class, customer));
+  confirmation.put("expectedTotalAmount", quote.get("totalAmount"));
+  var saved = creation.rebook(token(), source, confirmation);
+  assertNotEquals(source, id(saved));
+  assertEquals("MATCHING", status(id(saved)));
+  assertEquals(id(saved), id(creation.rebook(token(), source, confirmation)));
+  assertEquals(2, db.queryForObject("SELECT count(*) FROM bookings WHERE customer_id=?", Integer.class, customer));
+  assertEquals(1, db.queryForObject("SELECT count(*) FROM outbox_events WHERE aggregate_id=? AND event_type='MATCHING'", Integer.class, id(saved)));
+  assertEquals(source, id(flow.latestCompleted(token())));
+ }
  @Test void cashSwitchUsesTheExistingUnpaidBookingAndStartsMatching(){
   long id=id(create("WALLET"));
   assertThrows(ResponseStatusException.class,()->bridge.changeMethod(id,customer+1,"CASH"));

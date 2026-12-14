@@ -57,6 +57,11 @@ public class BookingWorkflowSqlRepository {
         return db.queryForObject("SELECT count(*) FROM bookings WHERE customer_id=? AND status='COMPLETED'", Long.class, customerId);
     }
 
+    public List<Map<String, Object>> latestCompletedCustomerBooking(long customerId) {
+        return db.queryForList("SELECT * FROM bookings WHERE customer_id=? AND status='COMPLETED' ORDER BY ends_at DESC,id DESC LIMIT 1",
+            customerId);
+    }
+
     public List<Map<String, Object>> historyFindBookingStatusHistories(Object... args) {
         return db.queryForList("""
           SELECT * FROM (
