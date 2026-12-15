@@ -12,11 +12,10 @@ Mỗi người làm trọn controller, DTO, nghiệp vụ, repository, migration
 | Identity | Đăng ký/đăng nhập, password hash, JWT/refresh token, role Customer/Staff/Admin, khóa tài khoản, hồ sơ cơ bản, địa chỉ Customer |
 | Catalog | Category, Service, package, add-on, yêu cầu riêng của dịch vụ, giá/quote, promotion, API Admin CRUD và API đọc |
 | Finance | QR payment + xác nhận giao dịch, invoice, refund, earning ledger/số dư Staff, withdrawal + trạng thái duyệt/chi tiền |
-| Notification | Schema riêng notification_db, sự kiện/thông báo/thiết bị/lịch sử gửi; tích hợp producer và chuyển API khỏi Identity ở giai đoạn tiếp theo |
+| Notification | Gửi và tra receipt qua Expo, ghi sổ gửi vào notification_db. Identity giữ API inbox, thiết bị, quyền theo phiên và nhận sự kiện. |
 
-Cập nhật 15/10/2026: Notification Service hiện chỉ có schema, migration và health (8087).
-Thông báo đang chạy vẫn thuộc Identity; Booking/Finance chưa đổi producer trong bước này.
-Đây là bổ sung theo yêu cầu chuẩn bị database cho báo cáo, không khẳng định đã tích hợp FCM/Expo.
+Cập nhật 11/12/2026: Notification Service (8087) gọi Expo và ghi kết quả vào `notification_db`.
+Booking/Finance tiếp tục gửi sự kiện sang Identity bằng hợp đồng hiện có.
 
 Thứ tự: cấu hình chung → Identity + Catalog → tích hợp Booking với người 2 → Finance.
 QR creation không đồng nghĩa thanh toán thành công; chỉ ghi nhận sau khi xác minh với nhà cung cấp/ngân hàng.

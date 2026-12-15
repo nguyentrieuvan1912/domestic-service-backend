@@ -19,10 +19,23 @@ import tools.jackson.databind.ObjectMapper;
 @Service @EnableScheduling
 public class PushService {
     private static final Set<String> LIVE_BOOKING_NOTIFICATIONS = Set.of("SCHEDULE_UPDATE", "CALL_INCOMING", "NEW_JOB_AVAILABLE");
-    private final AccountService accounts;private final PushRepository repository;private final ObjectMapper json;private final boolean enabled;private final String accessToken;private final TransactionTemplate tx;
-    private final String bookingUrl,serviceKey;
+    private final AccountService accounts;private final PushRepository repository;private final ObjectMapper json;private final boolean enabled;private final TransactionTemplate tx;
+    private final String bookingUrl,notificationUrl,serviceKey;
     private final HttpClient http=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(4)).build();
-    public PushService(AccountService accounts,PushRepository repository,ObjectMapper json,PlatformTransactionManager manager,@Value("${EXPO_PUSH_ENABLED:false}") boolean enabled,@Value("${EXPO_PUSH_ACCESS_TOKEN:}") String accessToken,@Value("${clients.booking.base-url:http://localhost:8083}") String bookingUrl,@Value("${INTERNAL_SERVICE_TOKEN:}") String serviceKey){this.accounts=accounts;this.repository=repository;this.json=json;this.enabled=enabled;this.accessToken=accessToken;this.bookingUrl=bookingUrl;this.serviceKey=serviceKey;tx=new TransactionTemplate(manager);}
+    public PushService(AccountService accounts, PushRepository repository, ObjectMapper json,
+                       PlatformTransactionManager manager, @Value("${EXPO_PUSH_ENABLED:false}") boolean enabled,
+                       @Value("${clients.booking.base-url:http://localhost:8083}") String bookingUrl,
+                       @Value("${NOTIFICATION_SERVICE_URL:http://localhost:8087}") String notificationUrl,
+                       @Value("${INTERNAL_SERVICE_TOKEN:}") String serviceKey) {
+        this.accounts = accounts;
+        this.repository = repository;
+        this.json = json;
+        this.enabled = enabled;
+        this.bookingUrl = bookingUrl;
+        this.notificationUrl = notificationUrl.replaceAll("/+$", "");
+        this.serviceKey = serviceKey;
+        tx = new TransactionTemplate(manager);
+    }
     @Transactional public Map<String,Object> register(String bearer,Map<String,Object> b){
         var user=accounts.authenticate(bearer,false);String token=Objects.toString(b.get("token"),""),platform=Objects.toString(b.get("platform"),"");
         if(!token.matches("(?:ExponentPushToken|ExpoPushToken)\\[[A-Za-z0-9_-]{10,200}\\]") || !List.of("android","ios").contains(platform))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Thiết bị nhận thông báo không hợp lệ.");
@@ -30,10 +43,22 @@ public class PushService {
         return Map.of("registered",true,"pushEnabled",enabled);
     }
     private static class ProviderHttpError extends Exception {final int code;ProviderHttpError(int code){this.code=code;}}
-    private Map<String,Object> post(String path,Object body)throws Exception{
-        var builder=HttpRequest.newBuilder(URI.create("https://exp.host/--/api/v2/push/"+path)).timeout(Duration.ofSeconds(10)).header("Content-Type","application/json").header("Accept","application/json");
-        if(!accessToken.isBlank())builder.header("Authorization","Bearer "+accessToken);
-        var response=http.send(builder.POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body))).build(),HttpResponse.BodyHandlers.ofString());
+    private static class TransportUnavailable extends Exception {}
+
+    private Map<String,Object> post(long delivery, String path, Object body, boolean sending) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create(notificationUrl + "/internal/expo/" + delivery + path))
+            .timeout(Duration.ofSeconds(16)).header("Content-Type", "application/json")
+            .header("X-Service-Key", serviceKey)
+            .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body))).build();
+        HttpResponse<String> response;
+        try {
+            response = http.send(request, HttpResponse.BodyHandlers.ofString());
+        } catch (java.io.IOException e) {
+            throw new TransportUnavailable();
+        }
+        if (sending && !"recorded".equals(response.headers().firstValue("X-Expo-Result").orElse(""))) {
+            throw new TransportUnavailable();
+        }
         if(response.statusCode()<200 || response.statusCode()>=300)throw new ProviderHttpError(response.statusCode());
         return json.readValue(response.body(),new TypeReference<Map<String,Object>>(){});
     }
@@ -61,19 +86,22 @@ public class PushService {
                 long ttl = Math.min(LIVE_BOOKING_NOTIFICATIONS.contains(type) ? 60 : 3600, Duration.between(Instant.now(), expiresAt).toSeconds());
                 if (ttl <= 0) { repository.result(id,"EXPIRED",null,null,0); return; }
                 data.put("notificationId",row.get("notification_id").toString());data.put("type",type);
-                var result=post("send",Map.of("to",row.get("token"),"title",row.get("title"),"body",row.get("content"),"data",data,"sound","default","priority","high","channelId","CALL_INCOMING".equals(type)?"booking-calls":"booking-reminders","ttl",ttl));
+                var result=post(id, "/attempts/" + row.get("attempts"), Map.of("to",row.get("token"),"title",row.get("title"),"body",row.get("content"),"data",data,"sound","default","priority","high","channelId","CALL_INCOMING".equals(type)?"booking-calls":"booking-reminders","ttl",ttl), true);
                 var ticket=(Map<String,Object>)result.get("data");
                 if(ticket!=null && "ok".equals(ticket.get("status")) && ticket.get("id")!=null)repository.result(id,"TICKET",ticket.get("id").toString(),null,30);
                 else {String error=ticket==null?"INVALID_RESPONSE":Objects.toString(((Map<String,Object>)ticket.getOrDefault("details",Map.of())).get("error"),"PROVIDER_ERROR");repository.result(id,"FAILED",null,error,0);if("DeviceNotRegistered".equals(error))repository.disable(((Number)row.get("device_id")).longValue());}
-            }catch(ProviderHttpError e){boolean retry=(e.code==429 || e.code>=500) && ((Number)row.get("attempts")).intValue()<5;repository.result(id,retry?"PENDING":"FAILED",null,"EXPO_HTTP_"+e.code,30);}
-            catch(InterruptedException e){Thread.currentThread().interrupt();repository.result(id,"UNKNOWN",null,"INTERRUPTED",0);}
+            }catch(ProviderHttpError e){
+                var status = e.code == 409 ? "UNKNOWN" : e.code == 429 && ((Number)row.get("attempts")).intValue() < 5 ? "PENDING" : "FAILED";
+                repository.result(id, status, null, "EXPO_HTTP_" + e.code, 30);
+            }catch(TransportUnavailable e){repository.retryTransport(id);}
+            catch(InterruptedException e){Thread.currentThread().interrupt();repository.retryTransport(id);}
             catch(Exception e){repository.result(id,"UNKNOWN",null,"NO_CONFIRMED_TICKET",0); /* Never blindly replay an ambiguous send. */ }
         });}catch(RuntimeException ignored){ /* Retry pending database work; do not fabricate delivery. */ }
     }
     @SuppressWarnings("unchecked") @Scheduled(fixedDelay=30000,initialDelay=40000) public void receipts(){
         if(!enabled)return;
         try{for(long id:repository.candidates("TICKET"))tx.executeWithoutResult(state->{var rows=repository.lock(id,"TICKET");if(rows.isEmpty())return;var row=rows.getFirst();
-            try{var result=post("getReceipts",Map.of("ids",List.of(row.get("ticket_id"))));var data=(Map<String,Object>)result.get("data");var receipt=data==null?null:(Map<String,Object>)data.get(row.get("ticket_id"));
+            try{var result=post(id, "/receipt", Map.of("ticket", row.get("ticket_id")), false);var data=(Map<String,Object>)result.get("data");var receipt=data==null?null:(Map<String,Object>)data.get(row.get("ticket_id"));
                 if(receipt==null){repository.result(id,((java.sql.Timestamp)row.get("created_at")).toInstant().isBefore(Instant.now().minusSeconds(86400))?"EXPIRED":"TICKET",null,null,60);return;}
                 String error=Objects.toString(((Map<String,Object>)receipt.getOrDefault("details",Map.of())).get("error"),"");repository.result(id,"ok".equals(receipt.get("status"))?"ACCEPTED":"FAILED",null,error,0);if("DeviceNotRegistered".equals(error))repository.disable(((Number)row.get("device_id")).longValue());
             }catch(Exception e){if(e instanceof InterruptedException)Thread.currentThread().interrupt();repository.result(id,"TICKET",null,"RECEIPT_PENDING",60);}

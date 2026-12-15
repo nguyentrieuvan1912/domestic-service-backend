@@ -27,6 +27,7 @@ class OllamaLiveAcceptanceTests {
     @Autowired AiProvider provider;
     @Autowired AiBusinessTools tools;
     @Autowired AiBookingDraftService drafts;
+    @Autowired AiRebookService rebook;
     @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     @Test
@@ -41,7 +42,7 @@ class OllamaLiveAcceptanceTests {
         });
         identity.start();
         try {
-            var service = new AiConversationService(repository, provider, manager, drafts,
+            var service = new AiConversationService(repository, provider, manager, drafts, rebook,
                 "http://127.0.0.1:" + identity.getAddress().getPort());
             String token = "Bearer isolated-acceptance";
             long id = ((Number) service.create(token).get("id")).longValue();

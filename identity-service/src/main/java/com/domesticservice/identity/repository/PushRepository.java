@@ -44,5 +44,11 @@ public class PushRepository {
         WHERE x.id=? AND x.status=? FOR UPDATE OF x SKIP LOCKED
         """.formatted(EXPIRY),id,status);}
     public void result(long id,String status,String ticket,String error,int delay){db.update("UPDATE identity_push_deliveries SET status=?,ticket_id=COALESCE(?,ticket_id),error_code=?,attempts=attempts+1,next_attempt_at=now()+(? * interval '1 second'),updated_at=now() WHERE id=?",status,ticket,error,delay,id);}
+    public void retryTransport(long id) {
+        db.update("""
+            UPDATE identity_push_deliveries SET error_code='NOTIFICATION_TRANSPORT_UNAVAILABLE',
+                next_attempt_at=now()+interval '15 seconds', updated_at=now() WHERE id=?
+            """, id);
+    }
     public void disable(long id){db.update("UPDATE identity_push_devices SET enabled=false,updated_at=now() WHERE id=?",id);}
 }

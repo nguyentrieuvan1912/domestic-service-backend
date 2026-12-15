@@ -122,6 +122,13 @@ public class BookingWorkflowService {
         return repository.listFindBookings(user).stream().map(b -> bookingViewFor(user, b)).toList();
     }
 
+    public Map<String, Object> latestCompleted(String token) {
+        var user = ops.actor(token, "CUSTOMER");
+        var rows = repository.latestCompletedCustomerBooking(ServiceHttpClient.userId(user));
+        if (rows.isEmpty()) throw error(HttpStatus.NOT_FOUND, "Tài khoản chưa có đơn đã hoàn thành.");
+        return bookingViewFor(user, rows.getFirst());
+    }
+
     private Map<String, Object> bookingViewFor(Map<String, Object> actor, Map<String, Object> booking) {
         var view = bookingView(booking);
         if ("CUSTOMER".equals(actor.get("role")) && "STAFF".equals(booking.get("cancelled_by_type")))

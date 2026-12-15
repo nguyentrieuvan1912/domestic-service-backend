@@ -30,10 +30,16 @@ class AiBusinessTools {
         tool("recommend_packages_by_area", "Gợi ý gói theo tổng diện tích m² từ Catalog. Dùng serviceId đã tìm được, không dùng để báo giá cuối.",
             Map.of("serviceId", INTEGER, "areaM2", Map.of("type", "number", "exclusiveMinimum", 0)), "serviceId", "areaM2"),
         tool("get_current_promotions", "Đọc ưu đãi công khai đang có và ưu đãi riêng của khách.", Map.of()),
-        tool("get_customer_addresses", "Liệt kê ID và phường/xã của địa chỉ đã lưu của khách.", Map.of()),
-        tool("get_my_booking", "Tra trạng thái đơn của khách bằng ID số.", Map.of("bookingId", INTEGER), "bookingId"),
-        tool("get_my_bookings", "Xem các đơn gần đây của khách hoặc tìm theo mã đơn chính xác.",
-            Map.of("reference", STRING)),
+        tool("get_customer_addresses", "Đọc sổ địa chỉ, địa chỉ mặc định và thông tin người nhận đã lưu của khách.", Map.of()),
+        tool("get_my_booking", "Đọc chi tiết đơn của khách: dịch vụ, gói, giá, lịch, địa chỉ, ghi chú, tiện ích và yêu cầu đã lưu.", Map.of("bookingId", INTEGER), "bookingId"),
+        tool("get_my_bookings", "Tìm đơn của khách theo mã, tên dịch vụ hoặc trạng thái; trang bắt đầu từ 1. Dùng COMPLETED để tìm dịch vụ đã làm.",
+            Map.of("reference", STRING, "service", STRING, "status", STRING, "page", INTEGER)),
+        tool("get_my_account_data", "Đọc dữ liệu cá nhân theo mục: profile (hồ sơ/điểm), statistics (thống kê đơn), favorites (yêu thích), notifications (thông báo), reviews (đánh giá), vouchers (voucher), wallet (số dư/giao dịch ví), topups (nạp tiền), withdrawals (rút tiền), invoices (hóa đơn), conversations (chat với nhân viên). Trang bắt đầu từ 1.",
+            Map.of("section", STRING, "page", INTEGER), "section"),
+        tool("get_my_booking_events", "Xem lịch sử trạng thái, sự cố hoặc thanh toán/hoàn tiền của đơn: dùng section history, incidents hoặc payment.",
+            Map.of("bookingId", INTEGER, "section", STRING, "page", INTEGER), "bookingId", "section"),
+        tool("get_my_booking_messages", "Xem tin nhắn với nhân viên theo conversationId từ danh sách conversations của khách.",
+            Map.of("conversationId", INTEGER, "page", INTEGER), "conversationId"),
         tool("check_staff_availability", "Đếm nhân viên phù hợp tại địa chỉ và giờ cụ thể. Không giữ chỗ.",
             Map.of("serviceId", INTEGER, "addressId", INTEGER, "startsAt", STRING, "durationMinutes", INTEGER),
             "serviceId", "addressId", "startsAt", "durationMinutes"),
@@ -46,16 +52,19 @@ class AiBusinessTools {
     private final ServiceHttpClient catalog;
     private final ServiceHttpClient identity;
     private final ServiceHttpClient booking;
+    private final ServiceHttpClient finance;
     private final ObjectMapper json;
     private final CatalogSemanticRecommendations recommendations;
 
     AiBusinessTools(@Value("${clients.catalog.base-url}") String catalogUrl,
                     @Value("${clients.identity.base-url}") String identityUrl,
-                    @Value("${clients.booking.base-url}") String bookingUrl, ObjectMapper json,
+                    @Value("${clients.booking.base-url}") String bookingUrl,
+                    @Value("${clients.finance.base-url}") String financeUrl, ObjectMapper json,
                     CatalogSemanticRecommendations recommendations) {
         catalog = new ServiceHttpClient(catalogUrl);
         identity = new ServiceHttpClient(identityUrl);
         booking = new ServiceHttpClient(bookingUrl);
+        finance = new ServiceHttpClient(financeUrl);
         this.json = json;
         this.recommendations = recommendations;
     }
@@ -103,14 +112,28 @@ class AiBusinessTools {
             case "get_service_details" -> catalog.get("/api/v1/catalog/services/" + id(args, "serviceId"), null);
             case "get_current_promotions" -> currentPromotions(token);
             case "get_customer_addresses" -> Map.of("addresses", identity.list("/api/v1/identity/customer/addresses", token)
-                .stream().limit(15).map(item -> fields(item, "id", "ward", "district", "isDefault")).toList());
-            case "get_my_booking" -> fields(booking.get("/api/v1/booking/bookings/" + id(args, "bookingId"), token),
-                "id", "bookingCode", "status", "paymentStatus", "startsAt", "totalAmount");
-            case "get_my_bookings" -> recentBookings(args.path("reference").asText(""), token);
+                .stream().map(item -> fields(item, "id", "title", "recipientName", "recipientPhone", "fullAddress",
+                    "streetAddress", "ward", "district", "city", "note", "isDefault")).toList());
+            case "get_my_booking" -> bookingDetails(booking.get("/api/v1/booking/bookings/" + id(args, "bookingId"), token));
+            case "get_my_bookings" -> findBookings(args, token);
+            case "get_my_account_data" -> accountData(args, token);
+            case "get_latest_completed_booking" -> latestCompletedBooking(token);
+            case "get_my_booking_events" -> bookingEvents(args, token);
+            case "get_my_booking_messages" -> page(booking.list("/api/v1/booking/conversations/"
+                + id(args, "conversationId") + "/messages", token).reversed(), args);
             case "check_staff_availability" -> availability(args, token);
             case "get_price_quote" -> quote(args, token);
             default -> throw new IllegalArgumentException();
         };
+    }
+
+    private Map<String, Object> latestCompletedBooking(String token) {
+        try {
+            return bookingDetails(booking.get("/api/v1/booking/customer/bookings/latest-completed", token));
+        } catch (ResponseStatusException failure) {
+            if (failure.getStatusCode().value() == 404) return Map.of();
+            throw failure;
+        }
     }
 
     private Map<String, Object> currentPromotions(String token) {
@@ -136,18 +159,116 @@ class AiBusinessTools {
         }
     }
 
-    private Map<String, Object> recentBookings(String reference, String token) {
+    List<Map<String, Object>> completedBookings(String token) {
+        return booking.list("/api/v1/booking/bookings", token).stream()
+            .filter(row -> "COMPLETED".equals(row.get("status")))
+            .sorted(Comparator.comparing((Map<String, Object> row) -> Instant.parse(row.get("endsAt").toString())).reversed())
+            .toList();
+    }
+
+    static String serviceName(Map<String, Object> row) {
+        return row.get("service") instanceof Map<?, ?> service
+            ? Objects.toString(service.get("name"), Objects.toString(service.get("serviceName"), "")) : "";
+    }
+
+    private Map<String, Object> findBookings(JsonNode args, String token) {
+        String reference = args.path("reference").asText("").strip();
+        String status = args.path("status").asText("").strip();
+        String service = catalogWords(args.path("service").asText(""));
         if (reference.length() > 50) throw new IllegalArgumentException();
-        var rows = booking.list("/api/v1/booking/bookings", token).stream()
+        var orders = "COMPLETED".equalsIgnoreCase(status) ? completedBookings(token)
+            : booking.list("/api/v1/booking/bookings", token);
+        return page(orders.stream()
             .filter(row -> reference.isBlank() || reference.equalsIgnoreCase(Objects.toString(row.get("bookingCode"), "")))
-            .limit(5).map(row -> {
-                var summary = fields(row, "id", "bookingCode", "status", "paymentStatus", "bookingDate", "startTime");
-                if (row.get("service") instanceof Map<?, ?> service && service.get("name") instanceof String name) {
-                    summary.put("serviceName", name);
-                }
+            .filter(row -> status.isBlank() || status.equalsIgnoreCase(Objects.toString(row.get("status"), "")))
+            .filter(row -> service.isBlank() || catalogWords(serviceName(row)).contains(service))
+            .map(row -> {
+                var summary = fields(row, "id", "bookingCode", "status", "paymentStatus", "bookingDate", "startTime",
+                    "startsAt", "endsAt", "totalAmount");
+                summary.put("serviceName", serviceName(row));
                 return summary;
-            }).toList();
-        return Map.of("items", rows);
+            }).toList(), args);
+    }
+
+    private static Map<String, Object> bookingDetails(Map<String, Object> row) {
+        var result = fields(row, "id", "bookingCode", "status", "paymentMethod", "paymentStatus", "settlementStatus",
+            "bookingDate", "startTime", "endTime", "startsAt", "endsAt", "totalAmount", "packagePrice", "addOnsTotal",
+            "discountAmount", "promotionCode", "service", "address", "addOns", "requiredStaffCount", "notes",
+            "cancelledAt", "cancellationReason");
+        result.put("serviceName", serviceName(row));
+        if (row.get("staff") instanceof Map<?, ?> staff && staff.get("fullName") instanceof String name) {
+            result.put("staffName", name);
+        }
+        return result;
+    }
+
+    private Map<String, Object> accountData(JsonNode args, String token) {
+        return switch (requiredText(args, "section", 25)) {
+            case "profile" -> fields(identity.get("/api/v1/identity/auth/profile", token), "fullName", "email",
+                "phone", "gender", "dateOfBirth", "status", "joinDate", "createdAt", "totalBookings",
+                "rewardPoints", "addressCount", "defaultAddress");
+            case "statistics" -> booking.get("/api/v1/booking/customer/statistics", token);
+            case "favorites" -> favorites(args, token);
+            case "notifications" -> page(identity.list("/api/v1/identity/notifications", token), args);
+            case "reviews" -> page(booking.list("/api/v1/booking/reviews", token), args);
+            case "vouchers" -> page(catalog.list("/api/v1/catalog/customer/vouchers", token), args);
+            case "invoices" -> page(finance.list("/api/v1/finance/invoices", token), args);
+            case "topups" -> page(finance.list("/api/v1/finance/customer/me/topups", token).stream()
+                .map(row -> fields(row, "id", "description", "amount", "amountReceived", "status", "createdAt", "paidAt"))
+                .toList(), args);
+            case "withdrawals" -> page(finance.list("/api/v1/finance/customer/me/withdrawals", token).stream()
+                .map(row -> fields(row, "id", "amount", "status", "requestedAt", "rejectionReason",
+                    "accountHolder", "accountLast4", "payoutStatus", "payoutMessage"))
+                .toList(), args);
+            case "wallet" -> walletData(args, token);
+            case "conversations" -> page(booking.list("/api/v1/booking/conversations", token).stream()
+                .map(row -> fields(row, "id", "bookingId", "bookingCode", "staffName", "serviceName", "conversationStatus",
+                    "bookingStatus", "lastMessage", "lastMessageTime", "unreadCountCustomer", "trashedAt"))
+                .toList(), args);
+            default -> throw new IllegalArgumentException();
+        };
+    }
+
+    private Map<String, Object> favorites(JsonNode args, String token) {
+        var ids = (List<?>) identity.call("GET", "/api/v1/identity/customer/favorites", token, null);
+        Map<Long, String> names = new HashMap<>();
+        if (!ids.isEmpty()) {
+            for (var service : directory()) {
+                names.put(((Number) service.get("id")).longValue(), Objects.toString(service.get("name"), ""));
+            }
+        }
+        return page(ids.stream().map(value -> {
+            long id = ((Number) value).longValue();
+            String name = names.get(id);
+            return name == null ? Map.<String, Object>of("serviceId", id, "active", false)
+                : Map.<String, Object>of("serviceId", id, "serviceName", name, "active", true);
+        }).toList(), args);
+    }
+
+    private Map<String, Object> walletData(JsonNode args, String token) {
+        var wallet = finance.get("/api/v1/finance/customer/me/wallet", token);
+        var result = fields(wallet, "available", "reserved");
+        result.put("transactions", page(rows(wallet, "transactions"), args));
+        return result;
+    }
+
+    private Map<String, Object> bookingEvents(JsonNode args, String token) {
+        long id = id(args, "bookingId");
+        String path = "/api/v1/booking/bookings/" + id;
+        return switch (requiredText(args, "section", 15)) {
+            case "history" -> page(booking.list(path + "/history", token), args);
+            case "incidents" -> page(booking.list(path + "/incidents", token), args);
+            case "payment" -> finance.get("/api/v1/finance/bookings/" + id + "/payment-status", token);
+            default -> throw new IllegalArgumentException();
+        };
+    }
+
+    private static Map<String, Object> page(List<Map<String, Object>> items, JsonNode args) {
+        long requested = args.has("page") ? id(args, "page") : 1;
+        int size = 8;
+        int from = requested > items.size() / size + 1L ? items.size() : Math.toIntExact((requested - 1) * size);
+        int to = Math.min(from + size, items.size());
+        return Map.of("items", items.subList(from, to), "total", items.size(), "page", requested, "hasMore", to < items.size());
     }
 
     private Map<String, Object> searchServices(JsonNode args) {

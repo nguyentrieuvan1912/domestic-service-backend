@@ -62,6 +62,21 @@ BEGIN
         RAISE EXCEPTION 'TEST FAILED: processed status without timestamp was allowed';
     EXCEPTION WHEN check_violation THEN NULL;
     END;
+    INSERT INTO expo_push_dispatches(identity_delivery_id, attempt, ticket_id, provider_status)
+    VALUES (8000000000000000 + v_notification_id, 0, gen_random_uuid()::text, 200);
+    INSERT INTO expo_push_dispatches(identity_delivery_id, attempt)
+    VALUES (8000000000000000 + v_notification_id, 0) ON CONFLICT DO NOTHING;
+    IF (SELECT count(*) FROM expo_push_dispatches
+        WHERE identity_delivery_id = 8000000000000000 + v_notification_id) <> 1 THEN
+        RAISE EXCEPTION 'TEST FAILED: duplicate Expo dispatch attempt';
+    END IF;
+    UPDATE expo_push_dispatches SET receipt_status = 'ok'
+    WHERE identity_delivery_id = 8000000000000000 + v_notification_id AND attempt = 0;
+    IF NOT EXISTS (SELECT 1 FROM expo_push_dispatches
+                   WHERE identity_delivery_id = 8000000000000000 + v_notification_id
+                     AND ticket_id IS NOT NULL AND receipt_status = 'ok') THEN
+        RAISE EXCEPTION 'TEST FAILED: Expo ticket or receipt did not persist';
+    END IF;
 END;
 $$;
 ROLLBACK;

@@ -45,13 +45,15 @@ public class AiConversationService {
     private final AiProvider provider;
     private final TransactionTemplate transactions;
     private final AiBookingDraftService drafts;
+    private final AiRebookService rebook;
 
     public AiConversationService(AiConversationSqlRepository repository, AiProvider provider,
-                                 PlatformTransactionManager manager, AiBookingDraftService drafts,
+                                 PlatformTransactionManager manager, AiBookingDraftService drafts, AiRebookService rebook,
                                  @Value("${clients.identity.base-url}") String identityUrl) {
         this.repository = repository;
         this.provider = provider;
         this.drafts = drafts;
+        this.rebook = rebook;
         this.transactions = new TransactionTemplate(manager);
         identity = new ServiceHttpClient(identityUrl);
     }
@@ -81,7 +83,7 @@ public class AiConversationService {
     }
 
     private record Turn(Long responseId, List<Map<String, Object>> context, AiBookingDraftService.Patch draft,
-                        AiBookingDraftService.Patch proposedSwitch) {}
+                        AiBookingDraftService.Patch proposedSwitch, String pendingRebook) {}
 
     public Map<String, Object> send(String token, long id, Map<String, Object> body) {
         long user = actor(token);
@@ -96,17 +98,20 @@ public class AiConversationService {
 
         try {
             String normalized = AiBusinessTools.catalogWords(text);
-            var switchReply = resolveSwitch(token, user, id, turn, normalized);
+            var rebookReply = rebook.handle(token, text, normalized, turn.pendingRebook(), turn.context(), state ->
+                transactions.executeWithoutResult(status -> {
+                    requireTurn(user, id, key, attempt);
+                    repository.setPendingRebook(id, rebook.write(state));
+                }));
+            var switchReply = rebookReply == null ? resolveSwitch(token, user, id, turn, normalized) : null;
             String currentTime = currentTime(normalized);
-            var reply = switchReply != null ? new AiProvider.Reply(switchReply.text(), List.of())
+            var reply = rebookReply != null ? rebookReply.reply()
+                : switchReply != null ? new AiProvider.Reply(switchReply.text(), List.of())
                 : currentTime != null ? new AiProvider.Reply(currentTime, List.of()) : provider.reply(turn.context(), token);
             var draftReply = switchReply != null ? switchReply : prepareDraftReply(token, user, id, turn.draft(), reply);
             return transactions.execute(status -> {
-                owned(user, id, true);
-                requireActive(id);
-                if (!repository.ownsTurn(id, key, attempt)) {
-                    throw new ResponseStatusException(HttpStatus.CONFLICT, "Lượt gửi đã hết hạn. Vui lòng thử lại.");
-                }
+                requireTurn(user, id, key, attempt);
+                if (rebookReply != null) repository.setPendingRebook(id, rebook.write(rebookReply.state()));
                 long userMessage = repository.sendFindAiMessages3(Long.class, id, text, key);
                 var savedDraft = draftReply.prepared() == null ? null : drafts.save(id, user, draftReply.prepared());
                 if (draftReply.proposedSwitch() != null || (draftReply.resolvesSwitch() && savedDraft == null)) {
@@ -136,6 +141,14 @@ public class AiConversationService {
                 failure.addSuppressed(cleanupFailure);
             }
             throw failure;
+        }
+    }
+
+    private void requireTurn(long user, long id, String key, String attempt) {
+        owned(user, id, true);
+        requireActive(id);
+        if (!repository.ownsTurn(id, key, attempt)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Lượt gửi đã hết hạn. Vui lòng thử lại.");
         }
     }
 
@@ -217,7 +230,16 @@ public class AiConversationService {
     private Map<String, Object> sentTurn(long conversation, String key, long reply) {
         var result = new LinkedHashMap<String, Object>();
         result.put("id", reply);
-        result.put("messages", customerMessages(repository.turnMessages(conversation, key, reply)));
+        var messages = customerMessages(repository.turnMessages(conversation, key, reply));
+        result.put("messages", messages);
+        if (!messages.isEmpty() && messages.getLast().get("suggestions") instanceof List<?> suggestions) {
+            for (var suggestion : suggestions) {
+                if (suggestion instanceof Map<?, ?> action && "PAY_BOOKING".equals(action.get("type"))) {
+                    result.put("paymentBookingId", action.get("referenceId"));
+                    break;
+                }
+            }
+        }
         return result;
     }
 
@@ -244,12 +266,12 @@ public class AiConversationService {
         if (!previous.isEmpty()) {
             var turn = previous.getFirst();
             if (!hash.equals(turn.get("request_hash"))) throw reusedKey();
-            if (turn.get("response_id") instanceof Number reply) return new Turn(reply.longValue(), List.of(), null, null);
+            if (turn.get("response_id") instanceof Number reply) return new Turn(reply.longValue(), List.of(), null, null, null);
         }
         var legacy = repository.sendFindAiMessages(id, key);
         if (!legacy.isEmpty()) {
             if (!text.equals(legacy.getFirst().get("content"))) throw reusedKey();
-            return new Turn(((Number) legacy.getFirst().get("id")).longValue(), List.of(), null, null);
+            return new Turn(((Number) legacy.getFirst().get("id")).longValue(), List.of(), null, null, null);
         }
         if (repository.hasRunningTurn(id)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Đang xử lý một tin nhắn. Vui lòng thử lại.");
@@ -262,7 +284,7 @@ public class AiConversationService {
             context.addFirst(Map.of("role", "SYSTEM", "content", draft.changes()));
         }
         context.add(Map.of("role", "USER", "content", text));
-        return new Turn(null, context, draft, drafts.pendingSwitch(id));
+        return new Turn(null, context, draft, drafts.pendingSwitch(id), repository.pendingRebook(id));
     }
 
     private void requireActive(long id) {
@@ -288,6 +310,9 @@ public class AiConversationService {
     public void clear(String token, long id) {
         long user = actor(token);
         owned(user, id, true);
+        var pending = rebook.read(repository.pendingRebook(id));
+        if (pending != null && pending.requestKey() != null)
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Đang xác minh kết quả đặt lại. Hãy gửi một tin nhắn để nhận kết quả trước khi xóa hội thoại.");
         repository.clearConversationData(id, user);
     }
 }

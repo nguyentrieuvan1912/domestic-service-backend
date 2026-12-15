@@ -102,6 +102,11 @@ public class BookingOperationsController {
         return flow.customerStatistics(token);
     }
 
+    @GetMapping("/customer/bookings/latest-completed")
+    public Map<String, Object> latestCompleted(@RequestHeader(value = "Authorization", required = false) String token) {
+        return flow.latestCompleted(token);
+    }
+
     @GetMapping("/bookings/{id}")
     public Map<String, Object> detail(@RequestHeader(value = "Authorization", required = false) String token, @PathVariable long id) {
         return flow.detail(token, id);

@@ -30,15 +30,25 @@ if [ "${WHISPER_VOICE_DEVICE:-cpu}" = cuda ]; then
     speech=$(timeout 5s /app/build/bin/whisper-vad-speech-segments --no-prints --threads 2 \
         --vad-model /models/ggml-silero-v6.2.0.bin --vad-threshold 0.58 --vad-min-silence-duration-ms 350 \
         --vad-speech-pad-ms 180 --file "$filtered" 2>/dev/null)
-    # Trim only the outside of the utterance. Keep its interior pauses and word boundaries.
-    bounds=$(printf '%s\n' "$speech" | awk '
+    # Whisper already pads short clips. Keep their quiet edges unless VAD finds a long pause.
+    # The filtered file is 16 kHz mono PCM16 (32,000 bytes/s plus a small WAV header).
+    bounds=$(printf '%s\n' "$speech" | awk -v bytes="$(wc -c < "$filtered")" '
         /^Speech segment [0-9]+: start = [0-9.]+, end = [0-9.]+$/ {
             if (count++ == 0) first = $6 / 100 - 0.18
             last = $9 / 100 + 0.18
         }
-        END { if (count) printf "%.3f %.3f", (first < 0 ? 0 : first), last }
+        END {
+            if (!count) exit 1
+            duration = bytes / 32000
+            if (duration <= 5 && first <= 0.35 && duration - last <= 0.75) print "keep"
+            else printf "%.3f %.3f", (first < 0 ? 0 : first), last
+        }
     ')
-    [ -n "$bounds" ] || exit 1
+    if [ "$bounds" = keep ]; then
+        mv -- "$filtered" "$output"
+        exit
+    fi
+    # Trim only the outside of longer or poorly aligned clips. Keep all interior pauses.
     timeout 5s /usr/bin/ffmpeg -nostdin -loglevel error -ss "${bounds% *}" -to "${bounds#* }" \
         -i "$filtered" -y -c:a pcm_s16le "$output"
     exit

@@ -5,6 +5,7 @@ import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockMultipartFile;
@@ -12,6 +13,58 @@ import org.springframework.web.server.ResponseStatusException;
 import static org.junit.jupiter.api.Assertions.*;
 
 class AiTranscriptionServiceTest {
+    @Test
+    void prefersVietnameseModelAndOnlyFallsBackWhenItIsUnavailable() throws Exception {
+        var status = new AtomicInteger(200);
+        var primaryResponse = new AtomicReference<>("{\"text\":\"Tui hổng cần giặt ghế lúc tám giờ\"}");
+        var audioReceived = new AtomicReference<byte[]>();
+        var fallbackCalls = new AtomicInteger();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/transcribe", exchange -> {
+            audioReceived.set(exchange.getRequestBody().readAllBytes());
+            byte[] response = primaryResponse.get().getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(status.get(), response.length);
+            try (var body = exchange.getResponseBody()) { body.write(response); }
+        });
+        server.createContext("/inference", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            fallbackCalls.incrementAndGet();
+            byte[] response = """
+                {"segments":[{"text":"Đi chợ hộ","start":0,"end":1,"avg_logprob":-0.1,"no_speech_prob":0.01}]}
+                """.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, response.length);
+            try (var body = exchange.getResponseBody()) { body.write(response); }
+        });
+        server.start();
+        try {
+            String url = "http://127.0.0.1:" + server.getAddress().getPort();
+            var service = new AiTranscriptionService(url, url, false);
+            byte[] recording = pcmWav(3);
+            var audio = new MockMultipartFile("audio", "recording.wav", "audio/wav", recording);
+            assertEquals("Tui hổng cần giặt ghế lúc tám giờ", service.transcribe(audio));
+            assertArrayEquals(recording, audioReceived.get());
+            assertEquals(0, fallbackCalls.get());
+
+            primaryResponse.set("{\"text\":\"Đặt cho tôi loại dịch vụ gần nhất\"}");
+            assertEquals("Đặt cho tôi lại dịch vụ gần nhất", service.transcribe(audio));
+            primaryResponse.set("{\"text\":\"Đặt cho tôi loại dịch vụ dọn nhà lúc tám giờ\"}");
+            assertEquals("Đặt cho tôi loại dịch vụ dọn nhà lúc tám giờ", service.transcribe(audio));
+
+            status.set(422);
+            assertEquals(422, assertThrows(ResponseStatusException.class, () -> service.transcribe(audio))
+                .getStatusCode().value());
+            assertEquals(0, fallbackCalls.get());
+
+            status.set(503);
+            assertEquals("Đi chợ hộ", service.transcribe(audio));
+            assertEquals(1, fallbackCalls.get());
+        } finally {
+            server.stop(0);
+        }
+    }
+
     @Test
     void forwardsAudioWithFixedNameAndVietnameseAndReturnsOnlyTheTranscript() throws Exception {
         var request = new AtomicReference<String>();
@@ -35,7 +88,7 @@ class AiTranscriptionServiceTest {
         whisper.start();
         try {
             String url = "http://127.0.0.1:" + whisper.getAddress().getPort();
-            var service = new AiTranscriptionService(url, false);
+            var service = new AiTranscriptionService(url, "", false);
             var audio = new MockMultipartFile("audio", "untrusted-name", "audio/wav",
                 "RIFF0000WAVE".getBytes(StandardCharsets.US_ASCII));
             assertEquals("Vệ sinh máy lạnh", service.transcribe(audio));
@@ -51,7 +104,7 @@ class AiTranscriptionServiceTest {
             assertEquals("Vệ sinh máy lạnh", service.transcribe(shortRecording));
             assertTrue(request.get().contains("name=\"audio_ctx\""));
             assertTrue(request.get().contains("\r\n\r\n400\r\n"));
-            assertEquals("Vệ sinh máy lạnh", new AiTranscriptionService(url, true).transcribe(shortRecording));
+            assertEquals("Vệ sinh máy lạnh", new AiTranscriptionService(url, "", true).transcribe(shortRecording));
             assertFalse(request.get().contains("name=\"audio_ctx\""));
 
             var fullRecording = new MockMultipartFile("audio", "full.wav", "audio/wav", pcmWav(30));
@@ -62,7 +115,7 @@ class AiTranscriptionServiceTest {
                 {"segments":[{"text":"Một đoạn nhận dạng kéo dài quá bản thu.","start":0,"end":12,"avg_logprob":-0.1,"no_speech_prob":0.01}]}
                 """);
             assertEquals(422, assertThrows(ResponseStatusException.class,
-                () -> new AiTranscriptionService(url, true).transcribe(shortRecording)).getStatusCode().value());
+                () -> new AiTranscriptionService(url, "", true).transcribe(shortRecording)).getStatusCode().value());
             transcript.set("""
                 {"segments":[{"text":"Đi chợ.","start":0,"end":3.1,"avg_logprob":-0.1,"no_speech_prob":0.01}]}
                 """);
@@ -84,7 +137,9 @@ class AiTranscriptionServiceTest {
                 {"Tôi muốn đi chờ nhé.", "Tôi muốn đi chợ nhé."},
                 {"Đặt dịch vụ đi chờ hộ chiều nay.", "Đặt dịch vụ đi chợ hộ chiều nay."},
                 {"Răng hôm ni d ịch v ụ  chưa tới?", "Răng hôm ni dịch vụ chưa tới?"},
-                {"Tôi đi chờ bạn ở sảnh.", "Tôi đi chờ bạn ở sảnh."}
+                {"Tôi đi chờ bạn ở sảnh.", "Tôi đi chờ bạn ở sảnh."},
+                {"Đặt cho tôi loại dịch vụ gần nhất nhé.", "Đặt cho tôi lại dịch vụ gần nhất nhé."},
+                {"Loại dịch vụ gần nhất là gì?", "Loại dịch vụ gần nhất là gì?"}
             }) {
                 transcript.set("""
                     {"segments":[{"text":"%s","start":0,"end":2,"avg_logprob":-0.1,"no_speech_prob":0.01}]}

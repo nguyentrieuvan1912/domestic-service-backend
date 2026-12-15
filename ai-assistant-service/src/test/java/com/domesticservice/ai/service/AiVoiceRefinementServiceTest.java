@@ -26,6 +26,7 @@ class AiVoiceRefinementServiceTest {
             {"Tui hông cần dọn nhà.", "Tui hong cần dọn nhà."},
             {"Chưa cần đặt lịch.", "Chùa cần đặt lịch."},
             {"Nhà có năm người.", "Nhà có nấm người."},
+            {"Đặt cho tôi lại dịch vụ gần nhất", "Đặt cho tôi loại dịch vụ gần nhất"},
             {"Tôi muốn nấu ăn.", "Tôi muốn lau nhà."},
             {"Đi chợ.", "Tôi muốn đi chợ hộ chiều nay."},
             {"Tôi muốn đặt dịch vụ.", ""}

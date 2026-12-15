@@ -36,6 +36,15 @@ class AiChatPostgresTests {
     private static final CountDownLatch RELEASE_REPLY = new CountDownLatch(1);
     private static final java.util.concurrent.atomic.AtomicBoolean FAIL_NEXT =
         new java.util.concurrent.atomic.AtomicBoolean();
+    private static final java.util.concurrent.atomic.AtomicBoolean LOSE_BOOKING_RESPONSE =
+        new java.util.concurrent.atomic.AtomicBoolean();
+    private static final java.util.concurrent.atomic.AtomicLong REBOOK_PRICE = new java.util.concurrent.atomic.AtomicLong(150000);
+    private static final Map<String, Map<?, ?>> BOOKING_REQUESTS = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final String SOURCE_BOOKING = """
+        {"id":91,"bookingCode":"BK-91","status":"COMPLETED","addressId":812,
+         "bookingDate":"2026-10-22","startTime":"14:00","paymentMethod":"WALLET",
+         "totalAmount":150000,"service":{"name":"Vệ sinh máy lạnh","packageName":"Treo tường","quantity":2}}
+        """;
     @Autowired AiConversationService service;
     @Autowired AiBookingDraftService drafts;
     @Autowired JdbcTemplate jdbc;
@@ -46,6 +55,8 @@ class AiChatPostgresTests {
         String url = "http://127.0.0.1:" + PEER.getAddress().getPort();
         registry.add("clients.identity.base-url", () -> url);
         registry.add("clients.catalog.base-url", () -> url);
+        registry.add("clients.booking.base-url", () -> url);
+        registry.add("clients.finance.base-url", () -> url);
         registry.add("OLLAMA_BASE_URL", () -> url);
     }
 
@@ -91,6 +102,95 @@ class AiChatPostgresTests {
             SELECT count(*) FROM ai_tool_calls t JOIN ai_messages m ON m.id=t.message_id
             WHERE m.conversation_id=? AND t.tool_name='get_current_promotions' AND t.status='SUCCEEDED'
             """, Integer.class, id));
+    }
+
+    @Test
+    void rebookUsesLatestCompletedOrderAndCanResumeAfterLostBookingResponse() {
+        long id = conversation();
+        String token = "Bearer owner";
+        var request = request("Đặt lại dịch vụ gần nhất đã hoàn thành");
+        var answer = service.send(token, id, request);
+        String summary = service.messages(token, id).getLast().get("content").toString();
+        assertTrue(summary.contains("BK-91") && summary.contains("Ví CleanMaster") && summary.contains("812 Test"), summary);
+        assertFalse(summary.contains("BK-89") || summary.contains("BK-94"), summary);
+        assertEquals(answer, service.send(token, id, request));
+        assertFalse(answer.containsKey("bookingDraft"));
+        assertEquals(404, assertThrows(ResponseStatusException.class, () ->
+            service.send("Bearer other", id, request)).getStatusCode().value());
+        long other = ((Number) service.create("Bearer other").get("id")).longValue();
+        service.send("Bearer other", other, request("Đặt lại đơn BK-91"));
+        assertTrue(service.messages("Bearer other", other).getLast().get("content").toString().contains("chưa tìm thấy"));
+
+        String day = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(2).toString();
+        service.send(token, id, request("Ngày " + day));
+        var schedule = request("9 giờ sáng");
+        int before = BOOKING_REQUESTS.size();
+        LOSE_BOOKING_RESPONSE.set(true);
+        assertEquals(503, assertThrows(ResponseStatusException.class, () ->
+            service.send(token, id, schedule)).getStatusCode().value());
+        var placed = service.send(token, id, schedule);
+        assertEquals("191", placed.get("paymentBookingId"));
+        assertEquals(placed, service.send(token, id, schedule));
+        assertEquals(before + 1, BOOKING_REQUESTS.size());
+        assertTrue(BOOKING_REQUESTS.values().stream().anyMatch(body ->
+            "WALLET".equals(body.get("paymentMethod")) && Integer.valueOf(812).equals(body.get("addressId"))
+                && (day + "T09:00+07:00").equals(body.get("startsAt"))));
+    }
+
+    @Test
+    void keepsTheOldAddressAndAcceptsTheScheduleWordingUsedInChat() {
+        long id = conversation();
+        String token = "Bearer owner";
+        service.send(token, id, request("Đặt cho tôi lại dịch vụ gần nhất"));
+        int before = BOOKING_REQUESTS.size();
+        // Existing threads may contain the request but have no saved rebook state.
+        jdbc.update("UPDATE ai_conversations SET pending_rebook=NULL WHERE id=?", id);
+        service.send(token, id, request("Sử dụng địa chỉ cũ"));
+        assertEquals(before, BOOKING_REQUESTS.size());
+        assertTrue(service.messages(token, id).getLast().get("content").toString().contains("812 Test"));
+        service.send(token, id, request("Sử dụng địa chỉ cũ"));
+        assertTrue(service.messages(token, id).getLast().get("content").toString().contains("Mình sẽ dùng địa chỉ cũ"));
+
+        var placed = service.send(token, id, request("đặt đơn mới lúc 8h ngày mai, địa chỉ cũ"));
+        assertEquals("191", placed.get("paymentBookingId"));
+        assertEquals(before + 1, BOOKING_REQUESTS.size());
+        String tomorrow = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(1).toString();
+        assertTrue(BOOKING_REQUESTS.values().stream().anyMatch(body ->
+            "812 Test".equals(body.get("expectedAddress")) && (tomorrow + "T08:00+07:00").equals(body.get("startsAt"))));
+    }
+
+    @Test
+    void simpleAccountQuestionsUseTheOwnedApiAnswerDirectly() {
+        String token = "Bearer owner";
+        long id = conversation();
+        service.send(token, id, request("Ví của tôi còn bao nhiêu?"));
+        assertTrue(service.messages(token, id).getLast().get("content").toString().contains("245.000"));
+        service.send(token, id, request("Tôi có bao nhiêu địa chỉ đã lưu?"));
+        assertTrue(service.messages(token, id).getLast().get("content").toString().contains("1 địa chỉ"));
+        service.send(token, id, request("Đơn đã hoàn thành gần nhất là gì?"));
+        assertTrue(service.messages(token, id).getLast().get("content").toString().contains("BK-91"));
+    }
+
+    @Test
+    void rebookAsksInChatBeforeAcceptingChangedPrice() {
+        long id = conversation();
+        String token = "Bearer owner";
+        REBOOK_PRICE.set(170000);
+        try {
+            service.send(token, id, request("Đặt lại dịch vụ gần nhất"));
+            int before = BOOKING_REQUESTS.size();
+            var day = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(3);
+            var quoted = service.send(token, id, request("Ngày " + day + " lúc 14:30"));
+            assertFalse(quoted.containsKey("paymentBookingId"));
+            String quote = service.messages(token, id).getLast().get("content").toString();
+            assertTrue(quote.contains("170.000") && quote.contains("Xác nhận đặt lại"), quote);
+            assertEquals(before, BOOKING_REQUESTS.size());
+            var placed = service.send(token, id, request("Xác nhận đặt lại"));
+            assertEquals("191", placed.get("paymentBookingId"));
+            assertEquals(before + 1, BOOKING_REQUESTS.size());
+        } finally {
+            REBOOK_PRICE.set(150000);
+        }
     }
 
     @Test
@@ -385,7 +485,42 @@ class AiChatPostgresTests {
             });
             server.createContext("/api/v1/identity/customer/addresses", exchange -> {
                 boolean owner = "Bearer owner".equals(exchange.getRequestHeaders().getFirst("Authorization"));
-                respond(exchange, owner ? 200 : 403, "[{\"id\":812}]");
+                respond(exchange, owner ? 200 : 403, "[{\"id\":812,\"fullAddress\":\"812 Test\"}]");
+            });
+            server.createContext("/api/v1/booking/customer/bookings/latest-completed", exchange -> {
+                boolean owner = "Bearer owner".equals(exchange.getRequestHeaders().getFirst("Authorization"));
+                respond(exchange, owner ? 200 : 404, owner ? SOURCE_BOOKING : "{}");
+            });
+            server.createContext("/api/v1/finance/customer/me/wallet", exchange -> {
+                boolean owner = "Bearer owner".equals(exchange.getRequestHeaders().getFirst("Authorization"));
+                respond(exchange, owner ? 200 : 404, owner ? "{\"available\":245000,\"reserved\":0,\"transactions\":[]}" : "{}");
+            });
+            server.createContext("/api/v1/booking/bookings", exchange -> {
+                boolean owner = "Bearer owner".equals(exchange.getRequestHeaders().getFirst("Authorization"));
+                String path = exchange.getRequestURI().getPath();
+                if (!"/api/v1/booking/bookings".equals(path)) {
+                    if (!owner) {
+                        respond(exchange, 404, "{}");
+                    } else if (path.endsWith("/91/rebook-preview")) {
+                        respond(exchange, 200, "{\"totalAmount\":" + REBOOK_PRICE.get() + ",\"durationMinutes\":60}");
+                    } else if (path.endsWith("/91/rebook")) {
+                        var body = new ObjectMapper().readValue(exchange.getRequestBody(), Map.class);
+                        BOOKING_REQUESTS.putIfAbsent(body.get("requestKey").toString(), body);
+                        respond(exchange, LOSE_BOOKING_RESPONSE.getAndSet(false) ? 503 : 201, """
+                            {"id":191,"bookingCode":"BK-191","status":"AWAITING_PAYMENT","pricingConfirmed":true}
+                            """);
+                    } else {
+                        respond(exchange, 200, SOURCE_BOOKING);
+                    }
+                    return;
+                }
+                respond(exchange, 200, owner ? """
+                    [{"id":94,"bookingCode":"BK-94","status":"MATCHING","endsAt":"2026-10-28T08:00:00Z"},
+                     {"id":89,"bookingCode":"BK-89","status":"COMPLETED","endsAt":"2026-09-12T08:00:00Z",
+                      "bookingDate":"2026-09-12","service":{"name":"Vệ sinh nhà"}},
+                     {"id":91,"bookingCode":"BK-91","status":"COMPLETED","endsAt":"2026-10-22T08:00:00Z",
+                      "bookingDate":"2026-10-22","service":{"name":"Vệ sinh máy lạnh"}}]
+                    """ : "[]");
             });
             server.createContext("/api/v1/catalog/promotions", exchange -> respond(exchange, 200, """
                 [{"code":"NOW10","discountType":"PERCENTAGE","discountValue":10,"isActive":true,

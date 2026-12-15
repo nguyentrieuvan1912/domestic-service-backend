@@ -89,13 +89,14 @@ class AiConversationBenchmarkTests {
         identity.start();
         String identityUrl = "http://127.0.0.1:" + identity.getAddress().getPort();
         String catalogUrl = "http://127.0.0.1:8082";
-        var tools = new AiBusinessTools(catalogUrl, identityUrl, identityUrl, json, recommendations);
+        var tools = new AiBusinessTools(catalogUrl, identityUrl, identityUrl, identityUrl, json, recommendations);
         var provider = new OllamaChatProvider("http://127.0.0.1:11434",
             System.getenv().getOrDefault("OLLAMA_MODEL", "qwen3:8b"), tools, json, knowledge);
         drafts = new AiBookingDraftService(draftRepository, conversations, transactions, json, identityUrl, catalogUrl);
-        service = new AiConversationService(conversations, provider, transactions, drafts, identityUrl);
+        var rebook = new AiRebookService(tools, json, identityUrl, identityUrl);
+        service = new AiConversationService(conversations, provider, transactions, drafts, rebook, identityUrl);
         var offlineProvider = new OllamaChatProvider("http://127.0.0.1:1", "unused", tools, json, knowledge);
-        fastAnswersOnly = new AiConversationService(conversations, offlineProvider, transactions, drafts, identityUrl);
+        fastAnswersOnly = new AiConversationService(conversations, offlineProvider, transactions, drafts, rebook, identityUrl);
     }
 
     @TestFactory
@@ -170,7 +171,7 @@ class AiConversationBenchmarkTests {
             Map.entry("Tôi cần phun khử trùng", "Phun khử khuẩn & Khử mùi ẩm mốc"),
             Map.entry("Tôi cần người dọn nhà theo ca", "Dọn dẹp theo ca"),
             Map.entry("Tôi muốn dọn nhà hàng tuần", "Dọn dẹp định kỳ"),
-            Map.entry("Tôi muốn thuê người giúp việc theo giờ", "Dọn dẹp nhà theo giờ"),
+            Map.entry("Tôi muốn thuê người giúp việc theo giờ", "Vệ sinh nhà theo giờ"),
             Map.entry("Tôi cần vệ sinh nhà cửa", "Vệ sinh nhà theo giờ"),
             Map.entry("Mình cần dọn nhà sau sửa", "Tổng vệ sinh"),
             Map.entry("Tôi cần tổng vệ sinh toàn diện căn hộ", "Tổng vệ sinh toàn diện"),
