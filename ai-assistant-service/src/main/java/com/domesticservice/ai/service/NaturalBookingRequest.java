@@ -35,15 +35,13 @@ final class NaturalBookingRequest {
         rule("DRYER_CLEANING", "(?:ve sinh|lam sach|rua) may say(?: quan ao)?"),
         rule("CLEANING_UPHOLSTERY", "(?:ve sinh|lam sach|giat|hut bui) (?:ghe )?(?:sofa|so pha|nem|dem|rem(?: cua)?)"
             + "|(?:ve sinh|lam sach|giat|hut bui) ghe boc (?:vai|ni|da)"),
-        rule("CLEANING_DEEP", "tong ve sinh toan dien", "tong ve sinh toan dien"),
-        rule("CLEANING_DEEP", "tong ve sinh|(?:don|ve sinh) (?:ky|sau|toan bo) (?:can ho|nha)"
+        rule("CLEANING_DEEP", "tong ve sinh(?: toan dien)?|(?:don|ve sinh) (?:ky|sau|toan bo) (?:can ho|nha)"
             + "|(?:don|ve sinh) (?:nha|can ho) sau (?:xay|sua|thi cong)", "tong ve sinh"),
         rule("CLEANING_HOURLY", "(?:don(?: dep)?|ve sinh) (?:nha )?(?:dinh ky|hang tuan|moi tuan|hang thang"
             + "|moi thu (?:hai|ba|tu|nam|sau|bay)|moi chu nhat)", "don dep dinh ky"),
-        rule("CLEANING_HOURLY", "(?:don(?: dep)?|ve sinh) (?:nha )?theo ca", "don dep theo ca"),
-        rule("CLEANING_HOURLY", "don (?:dep )?nha(?: cua)?(?: theo gio)?(?! sau (?:xay|sua|thi cong))"
-            + "|don (?:dep )?can ho theo gio|giup viec theo gio", "don dep nha theo gio"),
-        rule("CLEANING_HOURLY", "ve sinh nha(?: cua)?(?: theo gio)?(?! sau (?:xay|sua|thi cong))", "ve sinh nha theo gio")
+        rule("CLEANING_HOURLY", "(?:don(?: dep)?|ve sinh) (?:nha )?theo ca"
+            + "|(?:don(?: dep)?|ve sinh) nha(?: cua)?(?: theo gio)?(?! sau (?:xay|sua|thi cong))"
+            + "|don (?:dep )?can ho theo gio|giup viec theo gio", "ve sinh nha theo gio")
     );
 
     private NaturalBookingRequest() {}

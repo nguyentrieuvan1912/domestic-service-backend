@@ -171,7 +171,7 @@ class AiConversationBenchmarkTests {
             Map.entry("Tôi cần phun khử trùng", "Phun khử khuẩn & Khử mùi ẩm mốc"),
             Map.entry("Tôi cần người dọn nhà theo ca", "Dọn dẹp theo ca"),
             Map.entry("Tôi muốn dọn nhà hàng tuần", "Dọn dẹp định kỳ"),
-            Map.entry("Tôi muốn thuê người giúp việc theo giờ", "Dọn dẹp nhà theo giờ"),
+            Map.entry("Tôi muốn thuê người giúp việc theo giờ", "Vệ sinh nhà theo giờ"),
             Map.entry("Tôi cần vệ sinh nhà cửa", "Vệ sinh nhà theo giờ"),
             Map.entry("Mình cần dọn nhà sau sửa", "Tổng vệ sinh"),
             Map.entry("Tôi cần tổng vệ sinh toàn diện căn hộ", "Tổng vệ sinh toàn diện"),
