@@ -1,10 +1,10 @@
 # Domestic Service Backend
 
-Backend monorepo cho nhóm 2 người. Mobile và Web giữ repo riêng.
+Backend monorepo. Mobile và Web giữ repo riêng.
 Nền tảng có cấu hình chạy local và dữ liệu demo từ trước. Identity V11 bổ sung danh mục 168 phường/xã/đặc khu TP.HCM chính thức cho địa chỉ Customer và khu vực Staff. Identity quản lý inbox, thiết bị và hàng đợi. Notification Service gửi yêu cầu đến Expo Push, tra cứu receipt và ghi kết quả vào `notification_db`.
 Đã có API đọc Catalog (danh mục, tìm/lọc/phân trang, chi tiết dịch vụ) và tích hợp Web/Mobile.
 Đã nối Web với Identity: đăng ký/đăng nhập khách hàng và admin, quản lý trạng thái khách hàng, xét duyệt ứng viên và cấp tài khoản Staff.
-Đã nối luồng Customer/Staff mobile và Admin web: quote, booking, lịch/nhận ca, tiến độ, chat, đánh giá, thông báo, CRUD Catalog/Promo, kiểm duyệt và Finance ghi sổ/quyết toán tiền mặt. Xem [phạm vi thực tế theo V5](docs/api-contracts/operations-v5.md).
+Đã nối luồng Customer/Staff mobile và Admin web: quote, booking, lịch/nhận ca, tiến độ, chat, đánh giá, thông báo, CRUD Catalog/Promo, kiểm duyệt và Finance ghi sổ/quyết toán tiền mặt.
 QR/webhook/chuyển khoản/hoàn tiền qua nhà cung cấp, LiveKit và pipeline AI đặt dịch vụ chưa hoàn thiện; không giả lập thành công. AI đã có hội thoại sở hữu và adapter riêng, cần provider thực tế để trả lời.
 Endpoint system/info chỉ kiểm tra kết nối, không phải API nghiệp vụ.
 
