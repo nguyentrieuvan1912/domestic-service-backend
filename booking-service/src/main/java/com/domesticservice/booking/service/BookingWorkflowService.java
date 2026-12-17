@@ -566,6 +566,7 @@ public class BookingWorkflowService {
         return repository.reviewsFindReviews(user).stream().map(r -> {
             r.put("tags", json.readValue(Objects.toString(r.get("tags"), "[]"), new TypeReference<List<String>>() {
             }));
+            r.put("images", complaintMedia.presentImages(r.get("images")));
             if (!"ADMIN".equals(user.get("role")))
                 r.remove("internalNote");
             return r;
@@ -632,6 +633,12 @@ public class BookingWorkflowService {
 
     @org.springframework.transaction.annotation.Transactional
     public Map<String, Object> createReview(String token, long id, Map<String, Object> body) {
+        return createReview(token, id, body, List.of());
+    }
+
+    @org.springframework.transaction.annotation.Transactional
+    public Map<String, Object> createReview(String token, long id, Map<String, Object> body,
+                                            List<org.springframework.web.multipart.MultipartFile> files) {
         var user = ops.actor(token, "CUSTOMER");
         var b = row(id, true);
         owned(user, b);
@@ -641,23 +648,32 @@ public class BookingWorkflowService {
         if (!Boolean.TRUE.equals(repository.createReviewExistsBookingAssignments(Boolean.class, id, staff)))
             throw error(HttpStatus.BAD_REQUEST, "Nhân viên không thuộc đơn đã hoàn thành.");
         String comment = text(body, "comment", 2000, false);
-        var normalizedTags = stringList(body.getOrDefault("tags", List.of()));
+        Object rawTags = body.get("tagsJson") instanceof String encoded
+            ? json.readValue(encoded, new TypeReference<List<Object>>() {})
+            : body.getOrDefault("tags", List.of());
+        var normalizedTags = stringList(rawTags);
+        var uploads = complaintMedia.prepareReviewImages(files, id, staff);
         var prior = repository.createReviewFindReviews(id, staff);
         if (!prior.isEmpty()) {
             var old = prior.getFirst();
-            if (((Number) old.get("rating")).longValue() != rating || !Objects.toString(old.get("comment"), "").equals(comment) || !json.readValue(old.get("tags").toString(), new TypeReference<List<String>>() {
-            }).equals(normalizedTags))
+            if (((Number) old.get("rating")).longValue() != rating || !Objects.toString(old.get("comment"), "").equals(comment)
+                || !json.readValue(old.get("tags").toString(), new TypeReference<List<String>>() {}).equals(normalizedTags)
+                || !complaintMedia.matches(uploads, complaintMedia.storedUrls(old.get("images"))))
                 throw error(HttpStatus.CONFLICT, "Đơn đã được đánh giá.");
             return Map.of("id", old.get("id"));
         }
-        var tags = normalizedTags;
-        long review = repository.createReviewInsertReviews(id, user.get("id"), staff, b.get("service_id"), rating, comment, json.writeValueAsString(tags));
+        String imageJson = json.writeValueAsString(complaintMedia.upload(uploads));
+        long review = repository.createReviewInsertReviews(id, user.get("id"), staff, b.get("service_id"), rating, comment,
+            json.writeValueAsString(normalizedTags), imageJson);
         repository.transitionInsertOutboxEvents(id, "REVIEW_RECEIVED", json.writeValueAsString(Map.of("recipientId", staff)));
         return Map.of("id", review);
     }
 
     public List<Map<String, Object>> publicReviews(long serviceId) {
-        return repository.publicReviewsFindReviews(serviceId);
+        return repository.publicReviewsFindReviews(serviceId).stream().map(r -> {
+            r.put("images", complaintMedia.presentImages(r.get("images")));
+            return r;
+        }).toList();
     }
 
     public List<Map<String, Object>> publicReviewStats() {

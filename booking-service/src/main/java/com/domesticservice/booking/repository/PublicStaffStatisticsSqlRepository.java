@@ -32,6 +32,6 @@ public class PublicStaffStatisticsSqlRepository {
     }
 
     public List<Map<String, Object>> reviewsFindReviews(Object... args) {
-        return db.queryForList("SELECT id,rating,comment,created_at AS \"createdAt\" FROM reviews WHERE staff_id=? AND moderation_status IN ('PUBLISHED','RESOLVED') ORDER BY id DESC LIMIT 100", args);
+        return db.queryForList("SELECT id,rating,comment,images::text AS images,created_at AS \"createdAt\" FROM reviews WHERE staff_id=? AND moderation_status IN ('PUBLISHED','RESOLVED') ORDER BY id DESC LIMIT 100", args);
     }
 }

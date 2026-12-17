@@ -74,7 +74,9 @@ public class AiBookingDraftService {
         if (data.containsKey("serviceId")) {
             Choices choices;
             try {
-                choices = catalogChoices(data, List.of());
+                var savedAddresses = data.containsKey("addressId")
+                    ? identity.list("/api/v1/identity/customer/addresses", token) : List.<Map<String, Object>>of();
+                choices = catalogChoices(data, savedAddresses);
             } catch (ResponseStatusException failure) {
                 if (failure.getStatusCode().value() != 404) throw failure;
                 choices = new Choices(Map.of(), List.of(), List.of(), List.of(), List.of());
@@ -213,8 +215,16 @@ public class AiBookingDraftService {
     String progress(Prepared prepared) {
         if (prepared.missing().contains("serviceId")) return "Bạn muốn đặt dịch vụ nào?";
         String serviceName = Objects.toString(prepared.choices().service().get("name"), "dịch vụ đã chọn");
+        String scheduleNote = draftScheduleSummary(prepared);
         if (!airConditionerCleaning(prepared.choices())) {
-            return "Mình đã lưu đơn nháp **" + serviceName + "**. Bấm Xác nhận trên thẻ để bổ sung thông tin và chọn lịch.";
+            String nextAction = hasScheduleAndAddress(prepared)
+                ? "Bấm Xác nhận trên thẻ để kiểm tra lại và đặt đơn."
+                : prepared.data().containsKey("startsAt")
+                    ? "Bấm Xác nhận trên thẻ để bổ sung thông tin còn thiếu và chọn địa chỉ."
+                    : prepared.data().containsKey("addressId")
+                        ? "Bấm Xác nhận trên thẻ để bổ sung thông tin và chọn ngày giờ."
+                        : "Bấm Xác nhận trên thẻ để bổ sung thông tin và chọn lịch.";
+            return "Mình đã lưu đơn nháp **" + serviceName + "**" + scheduleNote + ". " + nextAction;
         }
         if (prepared.missing().contains("quantity")) return "Bạn cần vệ sinh bao nhiêu máy lạnh?";
         if (prepared.missing().contains("requiredStaffCount")) {
@@ -229,9 +239,44 @@ public class AiBookingDraftService {
             .limit(3).map(AiBookingDraftService::requirementHint).toList();
         String hint = suggestions.isEmpty() ? "" : "\n\nNếu biết, bạn có thể bổ sung trong chat:\n• "
             + String.join("\n• ", suggestions) + "\n\nHoặc ";
-        return "Mình đã lưu đơn nháp " + serviceName + "." + hint
-            + (suggestions.isEmpty() ? " Bấm" : "bấm")
-            + " Xác nhận trên thẻ để chọn ngày giờ, địa chỉ và hoàn tất các thông tin còn thiếu ở bước đặt dịch vụ.";
+        String finish = hasScheduleAndAddress(prepared)
+            ? " Xác nhận trên thẻ để kiểm tra và đặt đơn."
+            : prepared.data().containsKey("startsAt")
+                ? " Xác nhận trên thẻ để chọn địa chỉ và hoàn tất các thông tin còn thiếu ở bước đặt dịch vụ."
+                : prepared.data().containsKey("addressId")
+                    ? " Xác nhận trên thẻ để chọn ngày giờ và hoàn tất các thông tin còn thiếu ở bước đặt dịch vụ."
+                    : " Xác nhận trên thẻ để chọn ngày giờ, địa chỉ và hoàn tất các thông tin còn thiếu ở bước đặt dịch vụ.";
+        return "Mình đã lưu đơn nháp " + serviceName + scheduleNote + "." + hint
+            + (suggestions.isEmpty() ? " Bấm" : "bấm") + finish;
+    }
+
+    private static boolean hasScheduleAndAddress(Prepared prepared) {
+        return prepared.data().containsKey("startsAt") && prepared.data().containsKey("addressId");
+    }
+
+    private static String draftScheduleSummary(Prepared prepared) {
+        var parts = new ArrayList<String>();
+        if (prepared.data().get("startsAt") instanceof String raw && !raw.isBlank()) {
+            try {
+                var dt = LocalDateTime.parse(raw);
+                parts.add("lịch **" + dt.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm 'ngày' dd/MM/yyyy")) + "**");
+            } catch (DateTimeException ignored) {
+                // Keep summary clean if unparseable.
+            }
+        }
+        if (prepared.data().get("addressId") instanceof Number id) {
+            prepared.choices().addresses().stream()
+                .filter(addr -> addr.get("id") instanceof Number n && n.longValue() == id.longValue())
+                .findFirst()
+                .ifPresent(addr -> {
+                    String label = Objects.toString(addr.get("title"), "").strip();
+                    String full = Objects.toString(addr.get("fullAddress"), "").strip();
+                    String display = !label.isBlank() && !full.isBlank() ? label + " (" + full + ")"
+                        : !full.isBlank() ? full : label;
+                    if (!display.isBlank()) parts.add("địa chỉ **" + display + "**");
+                });
+        }
+        return parts.isEmpty() ? "" : " (" + String.join(" · ", parts) + ")";
     }
 
     private static boolean hasAnswer(Map<?, ?> answers, Object key) {

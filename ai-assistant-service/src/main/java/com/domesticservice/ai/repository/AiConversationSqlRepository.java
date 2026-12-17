@@ -106,7 +106,7 @@ public class AiConversationSqlRepository {
     }
 
     public List<Map<String, Object>> sendFindAiMessages2(Object... args) {
-        return db.queryForList("SELECT sender_type AS role,content FROM ai_messages WHERE conversation_id=? AND sender_type IN ('USER','ASSISTANT') ORDER BY id DESC LIMIT 20", args);
+        return db.queryForList("SELECT sender_type AS role,content,created_at AS \"createdAt\" FROM ai_messages WHERE conversation_id=? AND sender_type IN ('USER','ASSISTANT') ORDER BY id DESC LIMIT 20", args);
     }
 
     public <T> T sendFindAiMessages3(Class<T> type, Object... args) {

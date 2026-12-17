@@ -60,8 +60,8 @@ public class AiVoiceRefinementService {
             var services = tools.directory().stream().map(service -> service.get("name"))
                 .filter(String.class::isInstance).map(String.class::cast).toList();
             var response = client.post().uri("/api/chat").body(Map.of(
-                "model", model, "stream", false, "think", false, "keep_alive", "15m",
-                "options", Map.of("temperature", 0, "num_ctx", 2048, "num_predict", 256),
+                "model", model, "stream", false, "think", false, "keep_alive", "60m",
+                "options", Map.of("temperature", 0, "num_ctx", 4096, "num_predict", 256),
                 "format", Map.of("type", "object", "properties", Map.of("text", Map.of("type", "string")),
                     "required", List.of("text"), "additionalProperties", false),
                 "messages", List.of(Map.of("role", "system", "content", INSTRUCTIONS),

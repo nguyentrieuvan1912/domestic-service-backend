@@ -282,7 +282,7 @@ public class BookingWorkflowSqlRepository {
     public List<Map<String, Object>> reviewsFindReviews(Map<String, Object> user) {
         String filter = "ADMIN".equals(user.get("role")) ? "" : "STAFF".equals(user.get("role")) ? " WHERE staff_id=? AND moderation_status<>'HIDDEN'" : " WHERE customer_id=?";
         Object[] args = filter.isEmpty() ? new Object[] {} : new Object[] { user.get("id") };
-        return db.queryForList("SELECT id,booking_id AS \"bookingId\",customer_id AS \"customerId\",staff_id AS \"staffId\",service_id AS \"serviceId\",rating,comment,tags::text AS tags,moderation_status AS status,internal_note AS \"internalNote\",created_at AS \"createdAt\" FROM reviews" + filter + " ORDER BY created_at DESC", args);
+        return db.queryForList("SELECT id,booking_id AS \"bookingId\",customer_id AS \"customerId\",staff_id AS \"staffId\",service_id AS \"serviceId\",rating,comment,tags::text AS tags,images::text AS images,moderation_status AS status,internal_note AS \"internalNote\",created_at AS \"createdAt\" FROM reviews" + filter + " ORDER BY created_at DESC", args);
     }
 
     public int moderateReviewUpdateReviews(Object... args) {
@@ -298,15 +298,15 @@ public class BookingWorkflowSqlRepository {
     }
 
     public List<Map<String, Object>> createReviewFindReviews(Object... args) {
-        return db.queryForList("SELECT id,rating,comment,tags FROM reviews WHERE booking_id=? AND staff_id=?", args);
+        return db.queryForList("SELECT id,rating,comment,tags::text AS tags,images::text AS images FROM reviews WHERE booking_id=? AND staff_id=?", args);
     }
 
     public long createReviewInsertReviews(Object... args) {
-        return insert("INSERT INTO reviews(booking_id,customer_id,staff_id,service_id,rating,comment,tags) VALUES (?,?,?,?,?,?,CAST(? AS jsonb))", args);
+        return insert("INSERT INTO reviews(booking_id,customer_id,staff_id,service_id,rating,comment,tags,images) VALUES (?,?,?,?,?,?,CAST(? AS jsonb),CAST(? AS jsonb))", args);
     }
 
     public List<Map<String, Object>> publicReviewsFindReviews(Object... args) {
-        return db.queryForList("SELECT id,rating,comment,created_at AS \"createdAt\" FROM reviews WHERE service_id=? AND moderation_status IN ('PUBLISHED','RESOLVED') ORDER BY created_at DESC LIMIT 100", args);
+        return db.queryForList("SELECT id,rating,comment,images::text AS images,created_at AS \"createdAt\" FROM reviews WHERE service_id=? AND moderation_status IN ('PUBLISHED','RESOLVED') ORDER BY created_at DESC LIMIT 100", args);
     }
 
     public List<Map<String, Object>> publicReviewStatsCountReviews(Object... args) {

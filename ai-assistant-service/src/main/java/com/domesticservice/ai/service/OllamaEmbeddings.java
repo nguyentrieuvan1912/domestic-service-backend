@@ -31,7 +31,7 @@ class OllamaEmbeddings {
         if (texts.isEmpty()) return List.of();
         try {
             var response = client.post().uri("/api/embed")
-                .body(Map.of("model", model, "input", texts, "truncate", false, "keep_alive", "15m",
+                .body(Map.of("model", model, "input", texts, "truncate", false, "keep_alive", "60m",
                     "options", Map.of("num_ctx", 2048)))
                 .retrieve().body(JsonNode.class);
             if (response == null || response.path("embeddings").size() != texts.size()) throw unavailable();
@@ -59,7 +59,7 @@ class OllamaEmbeddings {
     }
 
     List<Double> query(String question) {
-        return query(question, "Retrieve official CleanMaster customer guidance relevant to the question.");
+        return query(question, "Retrieve relevant knowledge documents and customer guidance that answer the question.");
     }
 
     List<Double> query(String question, String instruction) {

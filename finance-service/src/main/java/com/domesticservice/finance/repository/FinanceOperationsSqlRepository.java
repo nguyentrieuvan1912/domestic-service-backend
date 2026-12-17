@@ -148,15 +148,15 @@ public class FinanceOperationsSqlRepository {
     }
 
     public List<Map<String, Object>> transactionsFindPayments(Object... args) {
-        return db.queryForList("SELECT id,booking_id,customer_id,amount,status,payment_method,created_at,admin_note FROM payments ORDER BY id DESC", args);
+        return db.queryForList("SELECT id,booking_id,customer_id,amount,status,payment_method,created_at,admin_note FROM payments WHERE coalesce(payment_code,'') NOT LIKE 'DEMO-%' ORDER BY id DESC", args);
     }
 
     public List<Map<String, Object>> transactionsFindWithdrawals(Object... args) {
-        return db.queryForList("SELECT id,staff_id,customer_id,amount,status,requested_at AS created_at,rejection_reason AS admin_note FROM withdrawals ORDER BY id DESC", args);
+        return db.queryForList("SELECT id,staff_id,customer_id,amount,status,requested_at AS created_at,rejection_reason AS admin_note FROM withdrawals WHERE coalesce(transfer_reference,'') NOT LIKE 'DEMO-%' ORDER BY id DESC", args);
     }
 
     public List<Map<String, Object>> transactionsFindRefunds(Object... args) {
-        return db.queryForList("SELECT r.id,p.booking_id,p.customer_id,r.amount,r.status,p.payment_method,r.requested_at AS created_at,r.admin_note FROM refunds r JOIN payments p ON p.id=r.payment_id ORDER BY r.id DESC", args);
+        return db.queryForList("SELECT r.id,p.booking_id,p.customer_id,r.amount,r.status,p.payment_method,r.requested_at AS created_at,r.admin_note FROM refunds r JOIN payments p ON p.id=r.payment_id WHERE coalesce(r.transaction_code,'') NOT LIKE 'DEMO-%' ORDER BY r.id DESC", args);
     }
 
     public List<Map<String, Object>> noteFindWHEREForUpdate(String table, Object... args) {
@@ -168,7 +168,23 @@ public class FinanceOperationsSqlRepository {
     }
 
     public List<Map<String, Object>> invoicesFindInvoices(Map<String, Object> user, Object... args) {
-        return db.queryForList("SELECT id,booking_id AS \"bookingId\",invoice_number AS \"invoiceNumber\",subtotal,discount_amount AS \"discountAmount\",total_amount AS \"totalAmount\",status,issued_at AS \"issuedAt\" FROM invoices" + ("CUSTOMER".equals(user.get("role")) ? " WHERE customer_id=?" : "") + " ORDER BY id DESC", args);
+        String where = "CUSTOMER".equals(user.get("role"))
+            ? " WHERE i.customer_id=? AND coalesce(i.invoice_number,'') NOT LIKE 'DEMO-%'"
+            : " WHERE coalesce(i.invoice_number,'') NOT LIKE 'DEMO-%'";
+        return db.queryForList("""
+            SELECT i.id,
+                   i.booking_id AS "bookingId",
+                   i.customer_id AS "customerId",
+                   i.invoice_number AS "invoiceNumber",
+                   i.subtotal,
+                   i.discount_amount AS "discountAmount",
+                   i.total_amount AS "totalAmount",
+                   i.status,
+                   i.issued_at AS "issuedAt",
+                   coalesce((SELECT sum(si.staff_amount) FROM staff_incomes si WHERE si.booking_id=i.booking_id), 0) AS "staffAmount",
+                   coalesce((SELECT sum(si.platform_fee) FROM staff_incomes si WHERE si.booking_id=i.booking_id), 0) AS "platformFee",
+                   coalesce((SELECT p.payment_method FROM payments p WHERE p.booking_id=i.booking_id AND p.status='PAID' ORDER BY p.id DESC LIMIT 1), '') AS "paymentMethod"
+            FROM invoices i""" + where + " ORDER BY i.id DESC", args);
     }
 
     public List<Map<String, Object>> policyFindFinanceSettings(Object... args) {
@@ -258,11 +274,11 @@ public class FinanceOperationsSqlRepository {
     }
 
     public List<Map<String, Object>> adjustmentsFindRewards(Object... args) {
-        return db.queryForList("SELECT * FROM rewards ORDER BY id DESC", args);
+        return db.queryForList("SELECT * FROM rewards WHERE coalesce(reward_type,'') <> 'DEMO_BONUS' AND coalesce(reason,'') NOT ILIKE 'Synthetic demo%' ORDER BY id DESC", args);
     }
 
     public List<Map<String, Object>> adjustmentsFindPenalties(Object... args) {
-        return db.queryForList("SELECT * FROM penalties ORDER BY id DESC", args);
+        return db.queryForList("SELECT * FROM penalties WHERE coalesce(penalty_type,'') <> 'DEMO_ADJUSTMENT' AND coalesce(reason,'') NOT ILIKE 'Synthetic demo%' ORDER BY id DESC", args);
     }
 
     public <T> T requestRewardFindStaffIncomes(Class<T> type, Object... args) {

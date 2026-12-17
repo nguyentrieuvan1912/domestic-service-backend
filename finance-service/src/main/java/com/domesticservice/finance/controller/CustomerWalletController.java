@@ -12,6 +12,16 @@ public class CustomerWalletController {
  public CustomerWalletController(CustomerWalletService wallet,CustomerTopupService topups,CustomerWithdrawalService withdrawals){
   this.wallet=wallet;this.topups=topups;this.withdrawals=withdrawals;
  }
+ @GetMapping("/customer/me/bank-accounts")
+ public List<Map<String,Object>> bankAccounts(@RequestHeader(value="Authorization",required=false) String token){return withdrawals.listBankAccounts(token);}
+ @PostMapping("/customer/me/bank-accounts/lookup")
+ public Map<String,Object> lookupBankAccount(@RequestHeader(value="Authorization",required=false) String token,@RequestBody Map<String,Object> body){return withdrawals.lookup(token,body);}
+ @PostMapping("/customer/me/bank-accounts")
+ public Map<String,Object> addBankAccount(@RequestHeader(value="Authorization",required=false) String token,@RequestBody Map<String,Object> body){return withdrawals.addBankAccount(token,body);}
+ @PutMapping("/customer/me/bank-accounts/{id}/default")
+ public Map<String,Object> setDefaultBankAccount(@RequestHeader(value="Authorization",required=false) String token,@PathVariable long id){return withdrawals.setDefaultBankAccount(token,id);}
+ @DeleteMapping("/customer/me/bank-accounts/{id}")
+ public Map<String,Object> unlinkBankAccount(@RequestHeader(value="Authorization",required=false) String token,@PathVariable long id){return withdrawals.unlinkBankAccount(token,id);}
  @GetMapping("/customer/me/withdrawals/options")
  public Map<String,Object> options(@RequestHeader(value="Authorization",required=false) String token){return withdrawals.options(token);}
  @PostMapping("/customer/me/withdrawals/lookup")

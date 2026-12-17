@@ -1,10 +1,16 @@
 package com.domesticservice.booking.service;
 
+import com.domesticservice.booking.realtime.ChatRealtimeEvent;
+import com.domesticservice.booking.realtime.ChatRedisPubSub;
 import com.domesticservice.common.web.ServiceHttpClient;
+import java.time.Instant;
 import java.util.*;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import static com.domesticservice.booking.service.BookingOperationsService.*;
 import com.domesticservice.booking.repository.BookingChatSqlRepository;
 
@@ -17,10 +23,32 @@ public class BookingChatService {
 
     private final tools.jackson.databind.ObjectMapper json;
 
+    private final ChatRedisPubSub realtime;
+
     public BookingChatService(BookingOperationsService ops, BookingChatSqlRepository repository, tools.jackson.databind.ObjectMapper json) {
+        this(ops, repository, json, null);
+    }
+
+    @Autowired
+    public BookingChatService(BookingOperationsService ops, BookingChatSqlRepository repository, tools.jackson.databind.ObjectMapper json, ChatRedisPubSub realtime) {
         this.ops = ops;
         this.repository = repository;
         this.json = json;
+        this.realtime = realtime;
+    }
+
+    private void publishAfterCommit(ChatRealtimeEvent event) {
+        if (realtime == null) return;
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    realtime.publish(event);
+                }
+            });
+        } else {
+            realtime.publish(event);
+        }
     }
 
     private Map<String, Object> conversation(long user, String role, long id, boolean lock) {
@@ -87,9 +115,22 @@ public class BookingChatService {
             throw error(HttpStatus.CONFLICT, "Ca đã kết thúc; hội thoại chỉ được đọc.");
         repository.reopenForCustomer(id);
         long message = repository.sendInsertMessages(id, user.get("id"), user.get("role"), content, key);
-        long recipient = ((Number) c.get("customer_id")).longValue() == ServiceHttpClient.userId(user) ? ((Number) c.get("staff_id")).longValue() : ((Number) c.get("customer_id")).longValue();
+        long senderId = ServiceHttpClient.userId(user);
+        long recipient = ((Number) c.get("customer_id")).longValue() == senderId ? ((Number) c.get("staff_id")).longValue() : ((Number) c.get("customer_id")).longValue();
+        long bookingId = ((Number) c.get("booking_id")).longValue();
         var payload = Map.of("messageId", message, "conversationId", id, "recipientId", recipient, "senderId", user.get("id"), "senderName", Objects.toString(user.get("fullName"), "Người gửi"));
         repository.sendInsertOutboxEvents(c.get("booking_id"), json.writeValueAsString(payload));
+        Map<String, Object> msgView = new LinkedHashMap<>();
+        msgView.put("id", message);
+        msgView.put("conversationId", id);
+        msgView.put("senderId", senderId);
+        msgView.put("senderType", user.get("role"));
+        msgView.put("contentType", "TEXT");
+        msgView.put("content", content);
+        msgView.put("isRead", false);
+        msgView.put("sentAt", Instant.now().toString());
+        msgView.put("clientKey", key);
+        publishAfterCommit(ChatRealtimeEvent.messageCreated(id, bookingId, senderId, recipient, msgView));
         return Map.of("id", message);
     }
 
@@ -101,6 +142,12 @@ public class BookingChatService {
         long through = body == null || !body.containsKey("throughMessageId") ? Long.MAX_VALUE : num(body, "throughMessageId", 0, 0, Long.MAX_VALUE);
         int changed = repository.readUpdateMessages(id, user.get("id"), through, deletedThrough);
         long unread = repository.readCountMessages(Long.class, id, "CUSTOMER".equals(user.get("role")) ? "STAFF" : "CUSTOMER", deletedThrough);
+        if (changed > 0) {
+            long readerId = ServiceHttpClient.userId(user);
+            long otherId = ((Number) c.get("customer_id")).longValue() == readerId ? ((Number) c.get("staff_id")).longValue() : ((Number) c.get("customer_id")).longValue();
+            long bookingId = ((Number) c.get("booking_id")).longValue();
+            publishAfterCommit(ChatRealtimeEvent.messagesRead(id, bookingId, readerId, otherId, through));
+        }
         return Map.of("changed", changed, "unreadCount", unread);
     }
     @org.springframework.scheduling.annotation.Scheduled(fixedDelay=60000, initialDelay=30000)
