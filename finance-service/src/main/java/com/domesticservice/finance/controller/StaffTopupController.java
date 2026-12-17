@@ -24,6 +24,12 @@ public class StaffTopupController {
     public List<Map<String,Object>> adminList(@RequestHeader(value="Authorization",required=false) String token){return service.list(token,true);}
     @PostMapping("/admin/topups/{id}/refresh")
     public Map<String,Object> adminRefresh(@RequestHeader(value="Authorization",required=false) String token,@PathVariable long id){return service.refresh(token,id,true);}
+    @GetMapping("/admin/customer-topups")
+    public List<Map<String,Object>> adminCustomerList(@RequestHeader(value="Authorization",required=false) String token){
+        return customerTopups.list(token,true).stream().filter(item -> item.get("bookingId") == null).toList();
+    }
+    @PostMapping("/admin/customer-topups/{id}/refresh")
+    public Map<String,Object> adminCustomerRefresh(@RequestHeader(value="Authorization",required=false) String token,@PathVariable long id){return customerTopups.refresh(token,id,true);}
     @PostMapping("/webhooks/payos")
     public Map<String,Object> webhook(@RequestBody Map<String,Object> body){service.webhook(body);customerTopups.webhook(body);return Map.of("success",true);}
     @GetMapping(value="/payments/return",produces="text/plain;charset=UTF-8")

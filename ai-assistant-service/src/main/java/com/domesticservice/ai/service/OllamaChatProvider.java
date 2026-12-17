@@ -19,6 +19,8 @@ import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
@@ -94,6 +96,15 @@ class OllamaChatProvider implements AiProvider {
                 "description", "Các câu trả lời khách vừa cung cấp cho bảng câu hỏi dịch vụ."),
             "promotionCode", Map.of("type", "string"),
             "addOnIds", Map.of("type", "array", "items", POSITIVE_ID)));
+    private static final int OLLAMA_NUM_CTX = 4096;
+    private static final String OLLAMA_KEEP_ALIVE = "60m";
+    private static final String GENERAL_FAST_INSTRUCTIONS = """
+        Bạn là trợ lý CleanMaster. Trả lời bằng tiếng Việt thật ngắn gọn (tối đa 2-4 câu), rõ ràng, tự nhiên.
+        Nếu câu hỏi là kiến thức phổ thông mà bạn biết chắc chắn, hãy trả lời ngắn gọn.
+        Nếu là người, sự kiện, chính sách hoặc thông tin riêng mà bạn không biết hoặc chưa có trong tài liệu CleanMaster, hãy nói thẳng là bạn chưa có thông tin về nội dung này (không bịa đặt), và gợi ý khách hỏi về dịch vụ dọn dẹp, chăm sóc nhà cửa của CleanMaster nếu cần.
+        Không dùng lại nội dung tài liệu/chính sách từ các tin nhắn cũ nếu lượt hiện tại không có tài liệu tham khảo.
+        Không đề cập tên công cụ, mã nguồn hay hệ thống nội bộ.
+        """;
     private static final int MAX_ROUNDS = 3;
     private static final int MAX_TOOL_CALLS = 4;
     private static final Pattern PERSONAL_QUESTION = Pattern.compile(
@@ -115,6 +126,14 @@ class OllamaChatProvider implements AiProvider {
         Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
     private static final Pattern BOOKING_OR_ORDER_CUE = Pattern.compile(
         "\\b(?:dat |thue |nho |kiem ai|co ai|goi nguoi|don hang|ma don|lich su|bao gia|tinh gia|gia bao nhieu|khuyen mai|voucher|giam gia|dich vu|tai khoan|so du|vi cua|dia chi cua|da dat|da dung)\\b");
+    private static final Pattern DOMAIN_OR_HOUSEHOLD_CUE = Pattern.compile(
+        "\\b(?:cleanmaster|ve sinh|don dep|don nha|don |lau |rua |may lanh|dieu hoa|tu lanh|may giat|may say|"
+            + "sofa|nem|rem|ghe|bep|toilet|nha ve sinh|phong |nha |can ho|chung cu|san |kinh |giat |ui |gap quan ao|"
+            + "di cho|mua ho|nau an|cham soc|giu tre|tre em|nguoi gia|thu cung|cay canh|tuoi cay|khu mui|diet khuan|"
+            + "nap ga|nap gas|bao duong|combo|goi |addon|add on|tien ich|nhan vien|tho |giup viec|qua lam|sang lam|"
+            + "dat lich|huy lich|huy don|hoan tien|thanh toan|nap tien|rut tien|hoa don|khieu nai|su co|danh gia|"
+            + "bao hanh|chinh sach|ho tro|ung dung|app|dang ky|dang nhap|mat khau|ban nhap|met vuong|m2|"
+            + "ngay mai|sang mai|chieu mai|toi mai|cuoi tuan|tuan sau|thu hai|thu ba|thu tu|thu nam|thu sau|thu bay|chu nhat)\\b");
     private static final Pattern BOOKING_REQUEST = Pattern.compile(
         "^(?:(?:toi|minh|em|anh|chi) )?(?:(?:muon|can) )?"
             + "(?:dat(?: lich)?|(?:doi|chuyen) sang) (?:(?:giup|cho)(?: toi| minh)? )?(?:dich vu )?(.+)$");
@@ -214,6 +233,23 @@ class OllamaChatProvider implements AiProvider {
         client = RestClient.builder().baseUrl(baseUrl.strip()).requestFactory(factory).build();
     }
 
+    @EventListener(ApplicationReadyEvent.class)
+    void warmUpOnStartup() {
+        Thread.ofVirtual().name("ollama-warmup").start(() -> {
+            try {
+                client.post().uri("/api/chat")
+                    .body(Map.of("model", model,
+                        "messages", List.of(Map.of("role", "user", "content", "hi")),
+                        "stream", false, "think", false, "keep_alive", OLLAMA_KEEP_ALIVE,
+                        "options", Map.of("num_ctx", OLLAMA_NUM_CTX, "num_predict", 1, "temperature", 0)))
+                    .retrieve().toBodilessEntity();
+                LOG.info("Warmed up Ollama chat model {} (num_ctx={}, keep_alive={})", model, OLLAMA_NUM_CTX, OLLAMA_KEEP_ALIVE);
+            } catch (RuntimeException failure) {
+                LOG.debug("Ollama startup warmup skipped: {}", failure.getClass().getSimpleName());
+            }
+        });
+    }
+
     @Override
     public Reply reply(List<Map<String, Object>> context, String token) {
         try {
@@ -266,6 +302,17 @@ class OllamaChatProvider implements AiProvider {
             boolean knowledgeFastPath = !articles.isEmpty() && !hasActiveDraft
                 && !PRICE_REQUEST.matcher(question).find()
                 && !BOOKING_OR_ORDER_CUE.matcher(normalized).find();
+            boolean generalFastPath = articles.isEmpty() && !hasActiveDraft
+                && !PRICE_REQUEST.matcher(question).find()
+                && !BOOKING_OR_ORDER_CUE.matcher(normalized).find()
+                && !DOMAIN_OR_HOUSEHOLD_CUE.matcher(normalized).find();
+            if (generalFastPath) {
+                Reply fastReply = generateGeneralFast(context);
+                String fastText = fastReply.text().strip();
+                if (!fastText.isEmpty() && fastText.length() <= 20000) {
+                    return new Reply(fastText, fastReply.tools(), fastReply.draftChanges(), fastReply.suggestions());
+                }
+            }
             if (!knowledgeFastPath) {
                 var routed = routeNaturalRequest(context, question, token);
                 if (routed != null) return routed;
@@ -622,8 +669,8 @@ class OllamaChatProvider implements AiProvider {
                     + "\nCatalog [ID, tên, mô tả]: " + json.writeValueAsString(directory)
                     + "\nDịch vụ đang có bản nháp: " + json.writeValueAsString(current.get("name"))),
                     Map.of("role", "user", "content", question)),
-                "stream", false, "think", false, "keep_alive", "15m",
-                "options", Map.of("num_ctx", 4096, "num_predict", 200, "temperature", 0)))
+                "stream", false, "think", false, "keep_alive", OLLAMA_KEEP_ALIVE,
+                "options", Map.of("num_ctx", OLLAMA_NUM_CTX, "num_predict", 200, "temperature", 0)))
                 .retrieve().body(JsonNode.class);
             if (response == null || !response.path("done").asBoolean()
                 || "length".equals(response.path("done_reason").asText())) return null;
@@ -736,6 +783,30 @@ class OllamaChatProvider implements AiProvider {
         };
     }
 
+    private Reply generateGeneralFast(List<Map<String, Object>> context) {
+        var messages = new ArrayList<Object>();
+        messages.add(Map.of("role", "system", "content", GENERAL_FAST_INSTRUCTIONS
+            + "\nNgày hiện tại tại Việt Nam: " + LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"))));
+        var knowledgeCutoff = knowledge.latestUpdatedAt();
+        int start = Math.max(0, context.size() - 6);
+        for (int index = start; index < context.size(); index++) {
+            var message = context.get(index);
+            if ("SYSTEM".equals(message.get("role"))) continue;
+            if (index < context.size() - 1 && knowledgeCutoff != null && isBefore(message.get("createdAt"), knowledgeCutoff)) {
+                continue;
+            }
+            messages.add(Map.of("role", "ASSISTANT".equals(message.get("role")) ? "assistant" : "user",
+                "content", message.get("content")));
+        }
+        var response = client.post().uri("/api/chat")
+            .body(Map.of("model", model, "messages", messages, "stream", false, "think", false,
+                "keep_alive", OLLAMA_KEEP_ALIVE,
+                "options", Map.of("num_ctx", OLLAMA_NUM_CTX, "num_predict", 256, "temperature", 0)))
+            .retrieve().body(JsonNode.class);
+        if (response == null || !response.path("done").asBoolean()) return new Reply("", List.of());
+        return new Reply(response.path("message").path("content").asText(""), List.of());
+    }
+
     private Reply generate(List<Map<String, Object>> context, String token, boolean personal) {
         return generate(context, token, personal, personal ? List.of() : knowledge.find(context.getLast().get("content").toString()), false);
     }
@@ -788,7 +859,8 @@ class OllamaChatProvider implements AiProvider {
             ? instructions : instructions + "\nTài liệu tham khảo CleanMaster (ưu tiên trả lời chính xác theo nội dung này khi liên quan câu hỏi):\n" + guidance));
         boolean hasActiveDraft = !personal && "SYSTEM".equals(context.getFirst().get("role"));
         var knowledgeCutoff = hasActiveDraft ? null : knowledge.latestUpdatedAt();
-        for (int index = 0; index < context.size(); index++) {
+        int historyStart = Math.max(0, context.size() - 8);
+        for (int index = historyStart; index < context.size(); index++) {
             var message = context.get(index);
             if ("SYSTEM".equals(message.get("role"))) continue;
             if (index < context.size() - 1 && knowledgeCutoff != null && isBefore(message.get("createdAt"), knowledgeCutoff)) {
@@ -801,14 +873,19 @@ class OllamaChatProvider implements AiProvider {
         var declarations = new ArrayList<Map<String, Object>>();
         if (!knowledgeFastPath) {
             declarations.addAll(tools.declarations());
-            if (personal) declarations.removeIf(tool -> !accountTool(((Map<?, ?>) tool.get("function")).get("name").toString()));
-            else declarations.add(DRAFT_TOOL);
+            if (personal) {
+                declarations.removeIf(tool -> !accountTool(((Map<?, ?>) tool.get("function")).get("name").toString()));
+            } else {
+                declarations.removeIf(tool -> privateBookingTool(((Map<?, ?>) tool.get("function")).get("name").toString()));
+                declarations.add(DRAFT_TOOL);
+            }
         }
         for (int round = 0; round < (knowledgeFastPath ? 1 : MAX_ROUNDS); round++) {
             boolean canCall = !knowledgeFastPath && round < MAX_ROUNDS - 1 && receipts.size() < MAX_TOOL_CALLS;
             var response = client.post().uri("/api/chat")
                 .body(Map.of("model", model, "messages", messages, "stream", false, "think", false,
-                    "keep_alive", "15m", "options", Map.of("num_ctx", personal ? 8192 : 4096, "num_predict", 768, "temperature", 0),
+                    "keep_alive", OLLAMA_KEEP_ALIVE,
+                    "options", Map.of("num_ctx", OLLAMA_NUM_CTX, "num_predict", knowledgeFastPath ? 384 : 768, "temperature", 0),
                     "tools", canCall ? declarations : List.of()))
                 .retrieve().body(JsonNode.class);
             if (response == null || !response.path("done").asBoolean()
@@ -895,6 +972,10 @@ class OllamaChatProvider implements AiProvider {
         return name.startsWith("get_my_") || "get_customer_addresses".equals(name) || "get_current_promotions".equals(name);
     }
 
+    private static boolean privateBookingTool(String name) {
+        return name.startsWith("get_my_");
+    }
+
     private Reply recoverQuestionnaire(List<Map<String, Object>> context, String answer, String token,
                                        List<ToolReceipt> receipts) {
         if (context.size() < 2 || "SYSTEM".equals(context.getFirst().get("role"))
@@ -975,7 +1056,8 @@ class OllamaChatProvider implements AiProvider {
                 previousQuestion.substring(0, Math.min(450, previousQuestion.length()))))));
         var response = client.post().uri("/api/chat")
             .body(Map.of("model", model, "messages", messages, "format", schema, "stream", false,
-                "think", false, "options", Map.of("num_ctx", 4096, "num_predict", 512, "temperature", 0)))
+                "think", false, "keep_alive", OLLAMA_KEEP_ALIVE,
+                "options", Map.of("num_ctx", OLLAMA_NUM_CTX, "num_predict", 512, "temperature", 0)))
             .retrieve().body(JsonNode.class);
         if (response == null || !response.path("done").asBoolean()
             || "length".equals(response.path("done_reason").asText())) {
