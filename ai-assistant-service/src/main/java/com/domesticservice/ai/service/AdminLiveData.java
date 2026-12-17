@@ -191,11 +191,11 @@ class AdminLiveData {
         return fields.isEmpty() ? "Mở trang quản trị để xem chi tiết." : String.join(" · ", fields);
     }
 
-    private static BigDecimal total(List<Map<?, ?>> rows, String kind) {
+    private static BigDecimal total(List<? extends Map<?, ?>> rows, String kind) {
         return sum(rows.stream().filter(record -> kind.equals(value(record, "kind"))).toList(), "amount");
     }
 
-    private static BigDecimal sum(List<Map<?, ?>> rows, String field) {
+    private static BigDecimal sum(List<? extends Map<?, ?>> rows, String field) {
         return rows.stream().map(record -> {
             if (record.get(field) instanceof Number number) return number;
             throw new ClassCastException();
