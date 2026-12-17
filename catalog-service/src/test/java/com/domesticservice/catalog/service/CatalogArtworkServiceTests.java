@@ -56,6 +56,26 @@ class CatalogArtworkServiceTests {
     }
 
     @Test
+    void promotionalHeroBannerCanLinkToCatalogOrAiWithoutServiceId() throws IOException {
+        when(repository.storeImage(anyString(), any(byte[].class))).thenReturn(11L);
+        when(repository.saveBanner(any())).thenReturn(15L);
+        var input = new BannerInput(null, "CATALOG", "Ưu đãi Tết 2027", "TẾT SUM VẦY", "Giảm 25%", "Đặt ngay", "RED", "HERO", 1, true, jpeg(1200, 500));
+        assertEquals(15L, artwork.saveBanner("admin", 0, input));
+        verify(repository).saveBanner(argThat(value -> value.serviceId() == null && "CATALOG".equals(value.targetType()) && "HERO".equals(value.layout()) && "RED".equals(value.theme())));
+    }
+
+    @Test
+    void toggleAndDeleteAuthorizeAdmin() {
+        when(repository.setBannerActive(5, false)).thenReturn(true);
+        when(repository.deleteBanner(5)).thenReturn(true);
+        artwork.setBannerActive("admin", 5, false);
+        artwork.deleteBanner("admin", 5);
+        verify(admin, times(2)).admin("admin");
+        verify(repository).setBannerActive(5, false);
+        verify(repository).deleteBanner(5);
+    }
+
+    @Test
     void unauthenticatedWriteNeverReachesStorage() {
         doThrow(new ResponseStatusException(HttpStatus.UNAUTHORIZED)).when(admin).admin(null);
         assertThrows(ResponseStatusException.class, () -> artwork.saveBanner(null, 0, banner("SPLIT", "")));
@@ -63,7 +83,7 @@ class CatalogArtworkServiceTests {
     }
 
     private static BannerInput banner(String layout, String image) {
-        return new BannerInput(4, "Tiêu đề", "", "", "", "GREEN", layout, 10, true, image);
+        return new BannerInput(4L, "SERVICE", "Tiêu đề", "", "", "", "GREEN", layout, 10, true, image);
     }
 
     private static String jpeg(int width, int height) throws IOException {

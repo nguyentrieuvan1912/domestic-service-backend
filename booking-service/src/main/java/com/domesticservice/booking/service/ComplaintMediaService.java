@@ -31,10 +31,11 @@ public class ComplaintMediaService {
     private static final long MB = 1024L * 1024;
     private static final String FOLDER = "cleanmaster/complaints/";
     private static final String EVIDENCE_FOLDER = "cleanmaster/job-evidence/";
+    private static final String REVIEW_FOLDER = "cleanmaster/reviews/";
     private static final String IMAGE_THUMBNAIL = "c_limit,w_480";
     private static final String VIDEO_THUMBNAIL = "c_limit,so_0,w_480";
     private static final String MEDIA_HOST = "res.cloudinary.com";
-    private static final Pattern ASSET_PATH = Pattern.compile("(v[0-9]+/)(cleanmaster/(?:complaints|job-evidence)/[0-9a-f]{64}-[0-9a-f]{32})\\.([a-z0-9]+)");
+    private static final Pattern ASSET_PATH = Pattern.compile("(v[0-9]+/)(cleanmaster/(?:complaints|job-evidence|reviews)/[0-9a-f]{64}-[0-9a-f]{32})\\.([a-z0-9]+)");
     private static final List<String> IMAGES = List.of("jpg", "jpeg", "png", "webp", "heic", "heif", "avif");
     private static final List<String> VIDEOS = List.of("mp4", "mov", "webm");
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(4)).build();
@@ -249,6 +250,40 @@ public class ComplaintMediaService {
             if (asset == null || !asset.publicId().startsWith(file.fingerprint()) || !file.type().equals(asset.type())) return false;
         }
         return true;
+    }
+
+    public List<Upload> prepareReviewImages(List<MultipartFile> files, long booking, long staff) {
+        if (files.isEmpty()) return List.of();
+        if (!cloud.matches("[a-zA-Z0-9_-]+") || key.isBlank() || secret.isBlank())
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Tải ảnh đánh giá chưa được cấu hình.");
+        if (files.size() > 4 || files.stream().mapToLong(MultipartFile::getSize).sum() > 30 * MB)
+            throw invalid("Tối đa 4 ảnh và tổng dung lượng không quá 30 MB.");
+        var uploads = new ArrayList<Upload>();
+        for (var file : files) {
+            var contentType = Objects.toString(file.getContentType(), "");
+            if (!contentType.startsWith("image/")) throw invalid("Đánh giá chỉ hỗ trợ tệp ảnh.");
+            if (file.isEmpty() || file.getSize() > maxBytes("image"))
+                throw invalid("Mỗi ảnh đánh giá tối đa 10 MB.");
+            var digest = digest("SHA-256");
+            digest.update(("review:" + booking + ":" + staff + ":" + uploads.size() + ":").getBytes(StandardCharsets.UTF_8));
+            try (var input = file.getInputStream()) {
+                byte[] buffer = new byte[16384];
+                for (int read; (read = input.read(buffer)) != -1;) digest.update(buffer, 0, read);
+            } catch (IOException e) {
+                throw invalid("Chưa đọc được ảnh đánh giá.");
+            }
+            String fingerprint = REVIEW_FOLDER + HexFormat.of().formatHex(digest.digest()) + "-";
+            uploads.add(new Upload(file, "image", fingerprint, fingerprint + UUID.randomUUID().toString().replace("-", "")));
+        }
+        return uploads;
+    }
+
+    public List<String> presentImages(Object raw) {
+        return storedUrls(raw).stream().map(url -> {
+            var asset = asset(url);
+            if (asset != null) return signedAttachment(asset, false).url();
+            return url != null && (url.startsWith("https://") || url.startsWith("http://")) ? url : null;
+        }).filter(Objects::nonNull).toList();
     }
 
     public Map<String, Object> present(Map<String, Object> row) {

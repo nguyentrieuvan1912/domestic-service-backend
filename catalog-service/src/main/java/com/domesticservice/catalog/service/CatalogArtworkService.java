@@ -20,12 +20,15 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class CatalogArtworkService {
     public record ImageInput(String imageData) {}
-    public record BannerInput(long serviceId, String title, String badge, String description,
+    public record BannerInput(Long serviceId, String targetType, String title, String badge, String description,
                               String buttonLabel, String theme, String layout, int sortOrder, boolean active, String imageData) {}
+    public record BannerActiveInput(boolean active) {}
 
     private static final String DATA_PREFIX = "data:image/jpeg;base64,";
     private static final int MAX_BYTES = 1_572_864;
-    private static final Set<String> THEMES = Set.of("BLUE", "GREEN", "ORANGE", "NAVY");
+    private static final Set<String> THEMES = Set.of("BLUE", "GREEN", "ORANGE", "NAVY", "RED");
+    private static final Set<String> LAYOUTS = Set.of("SPLIT", "FULL_IMAGE", "HERO");
+    private static final Set<String> TARGET_TYPES = Set.of("SERVICE", "CATALOG", "AI");
     private final CatalogArtworkRepository artwork;
     private final CatalogAdminService admin;
 
@@ -56,9 +59,18 @@ public class CatalogArtworkService {
     @Transactional
     public long saveBanner(String token, long id, BannerInput input) {
         admin.admin(token);
-        if (!artwork.serviceExists(input.serviceId())) throw bad("Vui lòng chọn dịch vụ liên kết.");
-        boolean fullImage = "FULL_IMAGE".equals(input.layout());
-        if (!fullImage && !"SPLIT".equals(input.layout())) throw bad("Kiểu hiển thị banner không hợp lệ.");
+        String targetType = (input.targetType() == null || input.targetType().isBlank()) ? "SERVICE" : input.targetType().strip();
+        if (!TARGET_TYPES.contains(targetType)) throw bad("Điểm đến banner không hợp lệ.");
+        Long serviceId = null;
+        if ("SERVICE".equals(targetType)) {
+            if (input.serviceId() == null || input.serviceId() <= 0 || !artwork.serviceExists(input.serviceId())) {
+                throw bad("Vui lòng chọn dịch vụ liên kết.");
+            }
+            serviceId = input.serviceId();
+        }
+        String layout = input.layout();
+        if (layout == null || !LAYOUTS.contains(layout)) throw bad("Kiểu hiển thị banner không hợp lệ.");
+        boolean wideImage = isWideLayout(layout);
         if (input.theme() == null || !THEMES.contains(input.theme())) throw bad("Màu banner không hợp lệ.");
         if (input.sortOrder() < 0 || input.sortOrder() > 9999) throw bad("Thứ tự hiển thị phải từ 0 đến 9999.");
         String title = text(input.title(), 80, true);
@@ -69,12 +81,41 @@ public class CatalogArtworkService {
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy banner."));
         String url = null;
         if (input.imageData() != null && !input.imageData().isBlank()) {
-            url = fullImage ? storeImage(input.imageData(), 1200, 500) : storeImage(input.imageData(), 660, 768);
-        } else if (!priorLayout.equals(input.layout())) {
+            url = wideImage ? storeImage(input.imageData(), 1200, 500) : storeImage(input.imageData(), 660, 768);
+        } else if (id == 0 || isWideLayout(priorLayout) != wideImage) {
             throw bad("Vui lòng chọn ảnh phù hợp với kiểu hiển thị banner.");
         }
-        return artwork.saveBanner(new Banner(id, input.serviceId(), title, badge, description, buttonLabel,
-            input.theme(), input.layout(), url, input.sortOrder(), input.active()));
+        return artwork.saveBanner(new Banner(id, serviceId, targetType, title, badge, description, buttonLabel,
+            input.theme(), layout, url, input.sortOrder(), input.active()));
+    }
+
+    @Transactional
+    public void setBannerActive(String token, long id, boolean active) {
+        admin.admin(token);
+        if (!artwork.setBannerActive(id, active)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy banner.");
+        }
+    }
+
+    @Transactional
+    public void deleteBanner(String token, long id) {
+        admin.admin(token);
+        if (!artwork.deleteBanner(id)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy banner.");
+        }
+    }
+
+    public String storeRawJpeg(byte[] bytes) {
+        try {
+            String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+            return "/api/v1/catalog/images/" + artwork.storeImage(hash, bytes);
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException(ex);
+        }
+    }
+
+    private static boolean isWideLayout(String layout) {
+        return "FULL_IMAGE".equals(layout) || "HERO".equals(layout);
     }
 
     private String storeImage(String data, int width, int height) {
@@ -101,12 +142,7 @@ public class CatalogArtworkService {
         } catch (IOException ex) {
             throw bad("Không đọc được tệp ảnh JPEG.");
         }
-        try {
-            String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
-            return "/api/v1/catalog/images/" + artwork.storeImage(hash, bytes);
-        } catch (NoSuchAlgorithmException ex) {
-            throw new IllegalStateException(ex);
-        }
+        return storeRawJpeg(bytes);
     }
 
     private static String text(String value, int max, boolean required) {

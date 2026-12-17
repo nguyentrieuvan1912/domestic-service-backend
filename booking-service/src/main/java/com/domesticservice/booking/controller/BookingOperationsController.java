@@ -159,9 +159,25 @@ public class BookingOperationsController {
         return flow.moderateReview(token, id, body);
     }
 
-    @PostMapping("/bookings/{id}/reviews")
+    @PostMapping(value = "/bookings/{id}/reviews", consumes = "application/json")
     public Map<String, Object> createReview(@RequestHeader(value = "Authorization", required = false) String token, @PathVariable long id, @RequestBody Map<String, Object> b) {
-        return flow.createReview(token, id, b);
+        return flow.createReview(token, id, b, List.of());
+    }
+
+    @PostMapping(value = "/bookings/{id}/reviews", consumes = "multipart/form-data")
+    public Map<String, Object> createReviewWithImages(
+        @RequestHeader(value = "Authorization", required = false) String token, @PathVariable long id,
+        @RequestParam String staffId, @RequestParam int rating,
+        @RequestParam(required = false, defaultValue = "") String comment,
+        @RequestParam(value = "tagsJson", required = false) String tagsJson,
+        @RequestParam(value = "files", required = false) List<org.springframework.web.multipart.MultipartFile> files
+    ) {
+        Map<String, Object> body = new HashMap<>();
+        body.put("staffId", staffId);
+        body.put("rating", rating);
+        body.put("comment", comment);
+        if (tagsJson != null && !tagsJson.isBlank()) body.put("tagsJson", tagsJson);
+        return flow.createReview(token, id, body, files == null ? List.of() : files);
     }
 
     @GetMapping("/public/services/{id}/reviews")

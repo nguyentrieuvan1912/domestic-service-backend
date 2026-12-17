@@ -1,6 +1,8 @@
 package com.domesticservice.ai.service;
 
+import java.sql.Timestamp;
 import java.text.Normalizer;
+import java.time.Instant;
 import java.util.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -16,6 +18,7 @@ public class AiCustomerKnowledge {
     private final JdbcTemplate db;
     private final OllamaEmbeddings embeddings;
     private final ObjectMapper json;
+    private volatile CachedIndex cache;
 
     @Autowired
     AiCustomerKnowledge(JdbcTemplate db, OllamaEmbeddings embeddings, ObjectMapper json) {
@@ -25,22 +28,33 @@ public class AiCustomerKnowledge {
     }
 
     List<Article> find(String question) {
-        return search(question).articles();
+        var terms = extractTerms(question);
+        if (terms.isEmpty()) return List.of();
+        var rows = loadCandidates();
+        if (rows.isEmpty()) return List.of();
+        // Fast lexical path for strong title/keyword matches to avoid unnecessary embedding round-trips in chat.
+        var lexicalMatches = new ArrayList<Article>();
+        int bestLexical = 0;
+        for (var row : rows) {
+            int lexical = score(terms, row.titleWords(), row.contentWords());
+            if (lexical > bestLexical) bestLexical = lexical;
+            if (lexical >= 6) {
+                lexicalMatches.add(new Article(row.id(), row.version(), row.title(), row.content(), row.source(), lexical, 0));
+            }
+        }
+        if (bestLexical >= 6) {
+            return topDocuments(lexicalMatches);
+        }
+        return search(question, terms, rows).articles();
     }
 
     public Search search(String question) {
-        var terms = new HashSet<>(Arrays.asList(normalize(question).split(" ")));
-        terms.removeIf(term -> term.length() < 2 || COMMON_WORDS.contains(term));
+        var terms = extractTerms(question);
         if (terms.isEmpty()) return new Search("KEYWORD", embeddings.model, List.of());
-        var rows = db.query("""
-            SELECT d.id,d.version,d.title,d.source_uri,c.content,c.embedding::text,c.embedding_model,d.index_status
-            FROM knowledge_documents d
-            JOIN knowledge_chunks c ON c.document_id=d.id
-            WHERE d.audience='CUSTOMER' AND d.status='ACTIVE' AND d.approval_status='APPROVED' AND c.document_version=d.version
-            ORDER BY d.id,c.chunk_index
-            """, (row, index) -> new Candidate(row.getLong("id"), row.getLong("version"), row.getString("title"),
-                row.getString("source_uri"), row.getString("content"), row.getString("embedding"),
-                embeddings.model.equals(row.getString("embedding_model")) && "READY".equals(row.getString("index_status"))));
+        return search(question, terms, loadCandidates());
+    }
+
+    private Search search(String question, Set<String> terms, List<Candidate> rows) {
         List<Double> query = List.of();
         String mode = "KEYWORD";
         if (rows.stream().anyMatch(Candidate::indexed)) {
@@ -49,16 +63,69 @@ public class AiCustomerKnowledge {
         }
         var matches = new ArrayList<Article>();
         for (var row : rows) {
-            int lexical = score(terms, row.title(), row.content());
-            double similarity = row.indexed() && !query.isEmpty() ? cosine(query, row.embedding()) : 0;
-            if (query.isEmpty() ? lexical < 2 : similarity < 0.5 && lexical < 4) continue;
-            double rank = query.isEmpty() ? lexical : 0.8 * similarity + 0.2 * Math.min(1, lexical / 12.0);
+            int lexical = score(terms, row.titleWords(), row.contentWords());
+            double similarity = row.indexed() && !query.isEmpty() ? cosine(query, row.vector()) : 0;
+            if (query.isEmpty() ? lexical < 2 : similarity < 0.45 && lexical < 3) continue;
+            double rank = query.isEmpty() ? lexical : 0.75 * similarity + 0.25 * Math.min(1, lexical / 10.0);
             matches.add(new Article(row.id(), row.version(), row.title(), row.content(), row.source(), rank, similarity));
         }
+        return new Search(mode, embeddings.model, topDocuments(matches));
+    }
+
+    private static List<Article> topDocuments(List<Article> matches) {
         matches.sort(Comparator.comparingDouble(Article::score).reversed().thenComparingLong(Article::documentId));
         var documents = new LinkedHashMap<Long, Article>();
         for (var match : matches) documents.putIfAbsent(match.documentId(), match);
-        return new Search(mode, embeddings.model, documents.values().stream().limit(3).toList());
+        return documents.values().stream().limit(3).toList();
+    }
+
+    private static Set<String> extractTerms(String question) {
+        var terms = new HashSet<>(Arrays.asList(normalize(question).split(" ")));
+        terms.removeIf(term -> term.length() < 2 || COMMON_WORDS.contains(term));
+        return terms;
+    }
+
+    private List<Candidate> loadCandidates() {
+        String stamp = db.queryForObject("""
+            SELECT count(*)::text || '|' || coalesce(sum(d.version)::text,'0') || '|'
+                || coalesce(max(d.updated_at)::text,'') || '|' || coalesce(max(d.indexed_at)::text,'')
+            FROM knowledge_documents d
+            WHERE d.audience='CUSTOMER' AND d.status='ACTIVE' AND d.approval_status='APPROVED'
+            """, String.class);
+        String key = embeddings.model + "|" + Objects.toString(stamp, "");
+        var existing = cache;
+        if (existing != null && key.equals(existing.key())) {
+            return existing.candidates();
+        }
+        var rows = db.query("""
+            SELECT d.id,d.version,d.title,d.source_uri,c.content,c.embedding::text,c.embedding_model,d.index_status
+            FROM knowledge_documents d
+            JOIN knowledge_chunks c ON c.document_id=d.id
+            WHERE d.audience='CUSTOMER' AND d.status='ACTIVE' AND d.approval_status='APPROVED' AND c.document_version=d.version
+            ORDER BY d.id,c.chunk_index
+            """, (row, index) -> {
+            String title = row.getString("title");
+            String content = row.getString("content");
+            boolean indexed = embeddings.model.equals(row.getString("embedding_model"))
+                && "READY".equals(row.getString("index_status"));
+            double[] vector = indexed ? parseVector(row.getString("embedding")) : null;
+            return new Candidate(row.getLong("id"), row.getLong("version"), title, row.getString("source_uri"),
+                content, vector, indexed && vector != null,
+                Set.copyOf(Arrays.asList(normalize(title).split(" "))),
+                Set.copyOf(Arrays.asList(normalize(content).split(" "))));
+        });
+        var immutable = List.copyOf(rows);
+        cache = new CachedIndex(key, immutable);
+        return immutable;
+    }
+
+    Instant latestUpdatedAt() {
+        Timestamp latest = db.queryForObject("""
+            SELECT GREATEST(MAX(updated_at), MAX(indexed_at))
+            FROM knowledge_documents
+            WHERE audience='CUSTOMER'
+            """, Timestamp.class);
+        return latest == null ? null : latest.toInstant();
     }
 
     boolean areCurrent(List<Article> articles) {
@@ -68,25 +135,36 @@ public class AiCustomerKnowledge {
             """, Boolean.class, article.documentId(), article.version())));
     }
 
-    private double cosine(List<Double> query, String raw) {
-        if (raw == null) return 0;
+    private double[] parseVector(String raw) {
+        if (raw == null) return null;
         try {
-            List<Double> vector = json.readValue(raw, new TypeReference<>() {});
-            if (vector.size() != query.size()) return 0;
-            double dot = 0, norm = 0;
-            for (int index = 0; index < vector.size(); index++) {
-                double value = vector.get(index);
-                if (!Double.isFinite(value)) return 0;
-                dot += query.get(index) * value;
+            List<Double> values = json.readValue(raw, new TypeReference<>() {});
+            if (values.isEmpty()) return null;
+            double[] vector = new double[values.size()];
+            double norm = 0;
+            for (int index = 0; index < values.size(); index++) {
+                double value = values.get(index);
+                if (!Double.isFinite(value)) return null;
+                vector[index] = value;
                 norm += value * value;
             }
-            return norm > 0 ? dot / Math.sqrt(norm) : 0;
-        } catch (RuntimeException invalid) { return 0; }
+            if (norm <= 0) return null;
+            double magnitude = Math.sqrt(norm);
+            for (int index = 0; index < vector.length; index++) vector[index] /= magnitude;
+            return vector;
+        } catch (RuntimeException invalid) { return null; }
     }
 
-    private static int score(Set<String> terms, String articleTitle, String articleContent) {
-        var title = new HashSet<>(Arrays.asList(normalize(articleTitle).split(" ")));
-        var content = new HashSet<>(Arrays.asList(normalize(articleContent).split(" ")));
+    private static double cosine(List<Double> query, double[] vector) {
+        if (vector == null || vector.length != query.size()) return 0;
+        double dot = 0;
+        for (int index = 0; index < vector.length; index++) {
+            dot += query.get(index) * vector[index];
+        }
+        return dot;
+    }
+
+    private static int score(Set<String> terms, Set<String> title, Set<String> content) {
         return terms.stream().mapToInt(term -> title.contains(term) ? 3 : content.contains(term) ? 1 : 0).sum();
     }
 
@@ -98,5 +176,7 @@ public class AiCustomerKnowledge {
     public record Article(long documentId, long version, String title, String content, String sourceUri,
                           double score, double similarity) {}
     public record Search(String mode, String embeddingModel, List<Article> articles) {}
-    private record Candidate(long id, long version, String title, String source, String content, String embedding, boolean indexed) {}
+    private record CachedIndex(String key, List<Candidate> candidates) {}
+    private record Candidate(long id, long version, String title, String source, String content,
+                             double[] vector, boolean indexed, Set<String> titleWords, Set<String> contentWords) {}
 }

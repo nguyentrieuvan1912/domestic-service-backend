@@ -59,7 +59,7 @@ class OllamaEmbeddings {
     }
 
     List<Double> query(String question) {
-        return query(question, "Retrieve official CleanMaster customer guidance relevant to the question.");
+        return query(question, "Retrieve relevant knowledge documents and customer guidance that answer the question.");
     }
 
     List<Double> query(String question, String instruction) {

@@ -2,6 +2,7 @@ package com.domesticservice.catalog.controller;
 
 import com.domesticservice.catalog.repository.CatalogArtworkRepository.Banner;
 import com.domesticservice.catalog.service.CatalogArtworkService;
+import com.domesticservice.catalog.service.CatalogArtworkService.BannerActiveInput;
 import com.domesticservice.catalog.service.CatalogArtworkService.BannerInput;
 import com.domesticservice.catalog.service.CatalogArtworkService.ImageInput;
 import java.util.List;
@@ -54,5 +55,21 @@ public class CatalogArtworkController {
                                            @PathVariable long id, @RequestBody BannerInput input) {
         if (id <= 0) throw new org.springframework.web.server.ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy banner.");
         return Map.of("id", artwork.saveBanner(token, id, input));
+    }
+
+    @PatchMapping("/admin/home-banners/{id}/active")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void setBannerActive(@RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String token,
+                                @PathVariable long id, @RequestBody BannerActiveInput input) {
+        if (id <= 0) throw new org.springframework.web.server.ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy banner.");
+        artwork.setBannerActive(token, id, input.active());
+    }
+
+    @DeleteMapping("/admin/home-banners/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deleteBanner(@RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String token,
+                             @PathVariable long id) {
+        if (id <= 0) throw new org.springframework.web.server.ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy banner.");
+        artwork.deleteBanner(token, id);
     }
 }

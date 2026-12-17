@@ -2,6 +2,7 @@ package com.domesticservice.booking.service;
 
 import com.domesticservice.booking.service.BookingOperationsService;
 import java.util.*;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import com.domesticservice.booking.repository.PublicStaffStatisticsSqlRepository;
 
@@ -12,9 +13,18 @@ public class PublicStaffStatisticsService {
 
     private final BookingOperationsService ops;
 
+    private final ComplaintMediaService complaintMedia;
+
     public PublicStaffStatisticsService(PublicStaffStatisticsSqlRepository repository, BookingOperationsService ops) {
+        this(repository, ops, null);
+    }
+
+    @Autowired
+    public PublicStaffStatisticsService(PublicStaffStatisticsSqlRepository repository, BookingOperationsService ops,
+                                        ComplaintMediaService complaintMedia) {
         this.repository = repository;
         this.ops = ops;
+        this.complaintMedia = complaintMedia;
     }
 
     public List<Map<String, Object>> stats() {
@@ -29,6 +39,9 @@ public class PublicStaffStatisticsService {
     }
 
     public List<Map<String, Object>> reviews(long id) {
-        return repository.reviewsFindReviews(id);
+        return repository.reviewsFindReviews(id).stream().map(r -> {
+            r.put("images", complaintMedia == null ? List.of() : complaintMedia.presentImages(r.get("images")));
+            return r;
+        }).toList();
     }
 }

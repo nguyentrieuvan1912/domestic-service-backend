@@ -100,6 +100,15 @@ class AiBusinessTools {
             .map(service -> fields(service, "id", "name", "categoryName")).toList();
     }
 
+    List<Map<String, Object>> customerAddresses(String token) {
+        if (token == null || token.isBlank()) return List.of();
+        try {
+            return identity.list("/api/v1/identity/customer/addresses", token);
+        } catch (ResponseStatusException unavailable) {
+            return List.of();
+        }
+    }
+
     Map<String, Object> call(String name, JsonNode args, String token) {
         if (!args.isObject() || args.toString().length() > 6000) throw new IllegalArgumentException();
         return switch (name) {

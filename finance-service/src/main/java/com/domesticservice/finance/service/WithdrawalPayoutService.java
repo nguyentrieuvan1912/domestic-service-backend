@@ -40,13 +40,13 @@ public class WithdrawalPayoutService {
         this.repo=repo;this.provider=provider;this.config=config;this.directory=directory;this.tx=new TransactionTemplate(manager);this.json=json;identity=new ServiceHttpClient(identityUrl);
     }
     public Map<String,Object> capabilities(String token) {
-        identity.authenticate(token,"STAFF","ADMIN");
+        identity.authenticate(token,"CUSTOMER","STAFF","ADMIN");
         if(manual!=null && manual.enabled())return manual.capabilities();
         return Map.of("configured",config.ready(),"minimum",config.minimum(),"maximum",config.maximum(),"requiresAdminApproval",!automaticEnabled(),
             "automaticNameLookup",lookup!=null && lookup.ready(),"bankLinkRequiresLookup",automaticEnabled(),"mode",automaticEnabled()?"PAYOS_AUTOMATIC":"PAYOS_MANUAL",
             "message",config.ready()?(automaticEnabled()?"Yêu cầu rút được tự động tạo lệnh chi, không cần Admin duyệt. Chỉ báo đã chuyển khi payOS xác nhận thành công.":"Kênh chi đã được cấu hình; mỗi yêu cầu cần duyệt và xác minh kết quả chuyển tiền."):"Chưa cấu hình đầy đủ Kênh chi payOS. Yêu cầu rút chưa thể chuyển tự động.");
     }
-    public List<Map<String,Object>> banks(String token){identity.authenticate(token,"STAFF","ADMIN");return directory.banks();}
+    public List<Map<String,Object>> banks(String token){identity.authenticate(token,"CUSTOMER","STAFF","ADMIN");return directory.banks();}
     public Map<String,Object> connection(String token) {
         if(manual!=null && manual.enabled())return manual.connection(token);
         identity.authenticate(token,"ADMIN");var source=provider.source();
@@ -91,7 +91,7 @@ public class WithdrawalPayoutService {
         return view(id);
     }
     public Map<String,Object> refresh(String token,long id) {
-        var user=identity.authenticate(token,"STAFF","ADMIN");var w=requireWithdrawal(id);
+        var user=identity.authenticate(token,"CUSTOMER","STAFF","ADMIN");var w=requireWithdrawal(id);
         if(!WithdrawalPayoutRepository.ownedBy(w,user)) throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Không tìm thấy yêu cầu rút của bạn.");
         var existing=repo.find(id);
         if(existing!=null && "SEPAY".equals(existing.get("provider")))return manual.refresh(token,id);
@@ -158,11 +158,18 @@ public class WithdrawalPayoutService {
     }
     @Scheduled(fixedDelay=30000,initialDelay=30000)
     public void reconcilePending(){if(config.ready()) for(long id:repo.pending())try{refreshInternal(id);}catch(RuntimeException ignored){/* Durable hold remains; no blind resubmission. */}}
+    public void dispatchAutomaticOne(long id){
+        if(!automaticReady())return;
+        try{
+            var w=requireWithdrawal(id);
+            long actor=w.get("customer_id")!=null?n(w,"customer_id"):n(w,"staff_id");
+            dispatchInternal(actor,id,true,true);
+        }catch(RuntimeException ignored){/* No intent: source/config will be retried; durable intent: lookup only. */}
+    }
     @Scheduled(fixedDelay=15000,initialDelay=15000)
     public void dispatchAutomatic(){
         if(!automaticReady())return;
-        for(long id:repo.automaticQueue())try{dispatchInternal(n(requireWithdrawal(id),"staff_id"),id,true,true);}
-        catch(RuntimeException ignored){/* No intent: source/config will be retried; durable intent: lookup only. */}
+        for(long id:repo.automaticQueue())dispatchAutomaticOne(id);
     }
     static long n(Map<String,Object> map,String key){if(!(map.get(key) instanceof Number n) || n.longValue()<0 || n.doubleValue()!=n.longValue())throw conflict("Dữ liệu số tiền không hợp lệ.");return n.longValue();}
     static ResponseStatusException conflict(String message){return new ResponseStatusException(HttpStatus.CONFLICT,message);}

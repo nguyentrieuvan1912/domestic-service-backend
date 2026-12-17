@@ -8,7 +8,7 @@ import org.springframework.stereotype.Repository;
 
 @Repository
 public class CatalogArtworkRepository {
-    public record Banner(long id, long serviceId, String title, String badge, String description,
+    public record Banner(long id, Long serviceId, String targetType, String title, String badge, String description,
                          String buttonLabel, String theme, String layout, String imageUrl, int sortOrder, boolean active) {}
 
     private final JdbcTemplate db;
@@ -18,15 +18,30 @@ public class CatalogArtworkRepository {
     }
 
     public List<Banner> banners(boolean publishedOnly) {
-        String filter = publishedOnly ? " WHERE b.active AND s.status='ACTIVE' AND c.status='ACTIVE'" : "";
+        String filter = publishedOnly
+            ? " WHERE b.active AND (b.target_type <> 'SERVICE' OR (s.status='ACTIVE' AND c.status='ACTIVE'))"
+            : "";
         return db.query("""
             SELECT b.* FROM home_banners b
-            JOIN services s ON s.id=b.service_id
-            JOIN service_categories c ON c.id=s.category_id
-            """ + filter + " ORDER BY b.sort_order, b.id", (row, i) -> new Banner(
-            row.getLong("id"), row.getLong("service_id"), row.getString("title"), row.getString("badge"),
-            row.getString("description"), row.getString("button_label"), row.getString("theme"), row.getString("layout"),
-            row.getString("image_url"), row.getInt("sort_order"), row.getBoolean("active")));
+            LEFT JOIN services s ON s.id=b.service_id
+            LEFT JOIN service_categories c ON c.id=s.category_id
+            """ + filter + " ORDER BY b.sort_order, b.id", (row, i) -> {
+            long rawServiceId = row.getLong("service_id");
+            Long serviceId = row.wasNull() ? null : rawServiceId;
+            return new Banner(
+                row.getLong("id"),
+                serviceId,
+                row.getString("target_type"),
+                row.getString("title"),
+                row.getString("badge"),
+                row.getString("description"),
+                row.getString("button_label"),
+                row.getString("theme"),
+                row.getString("layout"),
+                row.getString("image_url"),
+                row.getInt("sort_order"),
+                row.getBoolean("active"));
+        });
     }
 
     public boolean serviceExists(long id) {
@@ -53,20 +68,32 @@ public class CatalogArtworkRepository {
     }
 
     public long saveBanner(Banner banner) {
-        Object[] values = {banner.serviceId(), banner.title(), banner.badge(), banner.description(),
+        Object[] values = {banner.serviceId(), banner.targetType(), banner.title(), banner.badge(), banner.description(),
             banner.buttonLabel(), banner.theme(), banner.layout(), banner.imageUrl(), banner.sortOrder(), banner.active()};
         if (banner.id() == 0) {
             return db.queryForObject("""
-                INSERT INTO home_banners(service_id,title,badge,description,button_label,theme,layout,image_url,sort_order,active)
-                VALUES (?,?,?,?,?,?,?,?,?,?) RETURNING id
+                INSERT INTO home_banners(service_id,target_type,title,badge,description,button_label,theme,layout,image_url,sort_order,active)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?) RETURNING id
                 """, Long.class, values);
         }
         var update = Arrays.copyOf(values, values.length + 1);
         update[values.length] = banner.id();
         db.update("""
-            UPDATE home_banners SET service_id=?, title=?, badge=?, description=?, button_label=?, theme=?,
+            UPDATE home_banners SET service_id=?, target_type=?, title=?, badge=?, description=?, button_label=?, theme=?,
                 layout=?, image_url=COALESCE(?, image_url), sort_order=?, active=? WHERE id=?
             """, update);
         return banner.id();
+    }
+
+    public boolean setBannerActive(long id, boolean active) {
+        return db.update("UPDATE home_banners SET active=? WHERE id=?", active, id) == 1;
+    }
+
+    public boolean deleteBanner(long id) {
+        return db.update("DELETE FROM home_banners WHERE id=?", id) == 1;
+    }
+
+    public boolean claimSeedFlag(String key) {
+        return db.update("INSERT INTO catalog_seed_flags(flag_key) VALUES (?) ON CONFLICT (flag_key) DO NOTHING", key) == 1;
     }
 }
