@@ -32,9 +32,6 @@ public class Customer extends User {
     @Column(name = "total_bookings", nullable = false)
     private Integer totalBookings;
 
-    @Column(name = "reward_points", nullable = false)
-    private Long rewardPoints;
-
     @OneToMany(mappedBy = "customer", fetch = FetchType.LAZY)
     @Setter(AccessLevel.NONE)
     private Set<Address> addresssByCustomer = new LinkedHashSet<>();

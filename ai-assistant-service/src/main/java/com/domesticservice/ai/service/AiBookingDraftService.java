@@ -41,10 +41,6 @@ public class AiBookingDraftService {
         catalog = new ServiceHttpClient(catalogUrl);
     }
 
-    public Map<String, Object> get(String token, long conversation) {
-        return get(token, conversation, null);
-    }
-
     public Map<String, Object> get(String token, long conversation, Long draftId) {
         long customer = actor(token);
         requireOwner(conversation, customer, false);

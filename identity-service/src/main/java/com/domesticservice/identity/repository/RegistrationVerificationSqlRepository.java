@@ -13,10 +13,6 @@ public class RegistrationVerificationSqlRepository {
         this.db = db;
     }
 
-    private long insert(String sql, Object... values) {
-        return db.insert(sql, values);
-    }
-
     public <T> T sendExistsUsers(Class<T> type, Object... args) {
         return db.queryForObject("SELECT EXISTS(SELECT 1 FROM users WHERE lower(email)=?)", type, args);
     }

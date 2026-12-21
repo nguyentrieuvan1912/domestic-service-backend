@@ -32,17 +32,11 @@ public class StaffReservation {
     @Column(name = "booking_id", nullable = true)
     private Long bookingId;
 
-    @Column(name = "hold_token", nullable = false)
-    private UUID holdToken;
-
     @Column(name = "starts_at", nullable = false)
     private Instant startsAt;
 
     @Column(name = "ends_at", nullable = false)
     private Instant endsAt;
-
-    @Column(name = "expires_at", nullable = true)
-    private Instant expiresAt;
 
     @Column(name = "status", nullable = false, length = 20)
     private String status;

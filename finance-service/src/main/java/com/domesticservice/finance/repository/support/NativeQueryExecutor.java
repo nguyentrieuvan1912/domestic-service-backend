@@ -108,14 +108,6 @@ public class NativeQueryExecutor {
         return single(queryForList(sql, type, args));
     }
 
-    public <T> List<T> query(String sql, RowMapper<T> mapper, Object... args) {
-        return jdbc.query(sql, mapper, args);
-    }
-
-    public <T> T queryForObject(String sql, RowMapper<T> mapper, Object... args) {
-        return jdbc.queryForObject(sql, mapper, args);
-    }
-
     @Transactional
     public int update(String sql, Object... args) {
         int count = wallClockQuery(sql, args) ? jdbc.update(sql, args) : query(sql, args).executeUpdate();

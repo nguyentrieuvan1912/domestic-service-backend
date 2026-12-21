@@ -13,10 +13,6 @@ public class PromotionQuerySqlRepository {
         this.db = db;
     }
 
-    private long insert(String sql, Object... values) {
-        return db.insert(sql, values);
-    }
-
     public List<Map<String, Object>> promotionsFindPromotionServices(Object... args) {
         return db.queryForList("SELECT promotion_id,service_id FROM promotion_services ORDER BY promotion_id,service_id", args);
     }

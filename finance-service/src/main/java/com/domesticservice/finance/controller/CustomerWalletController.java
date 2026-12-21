@@ -22,10 +22,6 @@ public class CustomerWalletController {
  public Map<String,Object> setDefaultBankAccount(@RequestHeader(value="Authorization",required=false) String token,@PathVariable long id){return withdrawals.setDefaultBankAccount(token,id);}
  @DeleteMapping("/customer/me/bank-accounts/{id}")
  public Map<String,Object> unlinkBankAccount(@RequestHeader(value="Authorization",required=false) String token,@PathVariable long id){return withdrawals.unlinkBankAccount(token,id);}
- @GetMapping("/customer/me/withdrawals/options")
- public Map<String,Object> options(@RequestHeader(value="Authorization",required=false) String token){return withdrawals.options(token);}
- @PostMapping("/customer/me/withdrawals/lookup")
- public Map<String,Object> lookup(@RequestHeader(value="Authorization",required=false) String token,@RequestBody Map<String,Object> body){return withdrawals.lookup(token,body);}
  @GetMapping("/customer/me/withdrawals")
  public List<Map<String,Object>> withdrawals(@RequestHeader(value="Authorization",required=false) String token){return withdrawals.list(token);}
  @PostMapping("/customer/me/withdrawals")

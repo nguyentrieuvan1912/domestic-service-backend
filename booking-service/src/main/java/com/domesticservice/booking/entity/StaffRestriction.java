@@ -52,7 +52,4 @@ public class StaffRestriction {
 
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
-
-    @Column(name = "resolved_at", nullable = true)
-    private Instant resolvedAt;
 }

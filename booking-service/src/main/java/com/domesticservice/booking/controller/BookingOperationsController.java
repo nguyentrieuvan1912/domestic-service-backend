@@ -77,7 +77,7 @@ public class BookingOperationsController {
         return flow.staffCancellationPolicy(token);
     }
 
-    @PostMapping({"/staff/bookings/{id}/cancel", "/staff/opportunities/{id}/reject"})
+    @PostMapping("/staff/bookings/{id}/cancel")
     public Map<String, Object> staffCancel(@RequestHeader(value = "Authorization", required = false) String token, @PathVariable long id, @RequestBody Map<String, Object> body) {
         return flow.cancelSelectedBooking(token, id, body);
     }
@@ -183,10 +183,5 @@ public class BookingOperationsController {
     @GetMapping("/public/services/{id}/reviews")
     public List<Map<String, Object>> publicReviews(@PathVariable long id) {
         return flow.publicReviews(id);
-    }
-
-    @GetMapping("/public/review-stats")
-    public List<Map<String, Object>> stats() {
-        return flow.publicReviewStats();
     }
 }

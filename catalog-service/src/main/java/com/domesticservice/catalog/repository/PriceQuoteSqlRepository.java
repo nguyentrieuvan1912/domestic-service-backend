@@ -13,10 +13,6 @@ public class PriceQuoteSqlRepository {
         this.db = db;
     }
 
-    private long insert(String sql, Object... values) {
-        return db.insert(sql, values);
-    }
-
     public List<Map<String, Object>> calculateFindPromotions(Object... args) {
         return db.queryForList("SELECT * FROM promotions WHERE promotion_code=? AND status='ACTIVE' AND start_at<=now() AND end_at>now() AND (usage_limit IS NULL OR used_count<usage_limit)", args);
     }

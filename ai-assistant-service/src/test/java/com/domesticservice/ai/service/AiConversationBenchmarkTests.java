@@ -134,7 +134,7 @@ class AiConversationBenchmarkTests {
             long conversation = ((Number) service.create(TOKEN).get("id")).longValue();
             var reply = service.send(TOKEN, conversation, Map.of("content", entry.getKey(),
                 "clientKey", UUID.randomUUID().toString()));
-            var persisted = json.valueToTree(drafts.get(TOKEN, conversation));
+            var persisted = json.valueToTree(drafts.get(TOKEN, conversation, null));
             if (entry.getValue().isEmpty()) {
                 assertTrue(persisted.path("id").isNull());
                 assertFalse(reply.containsKey("bookingDraft"));
@@ -185,7 +185,7 @@ class AiConversationBenchmarkTests {
             long conversation = ((Number) service.create(TOKEN).get("id")).longValue();
             var reply = service.send(TOKEN, conversation, Map.of("content", entry.getKey(),
                 "clientKey", UUID.randomUUID().toString()));
-            var persisted = json.readTree(json.writeValueAsString(drafts.get(TOKEN, conversation)));
+            var persisted = json.readTree(json.writeValueAsString(drafts.get(TOKEN, conversation, null)));
             assertEquals(entry.getValue(), persisted.path("choices").path("service").path("name").asText());
             assertEquals(persisted, json.readTree(json.writeValueAsString(reply.get("bookingDraft"))));
             if ("GROCERY_SHOPPING".equals(persisted.path("choices").path("service").path("serviceType").asText())) {
@@ -244,7 +244,7 @@ class AiConversationBenchmarkTests {
                 long started = System.nanoTime();
                 var reply = fastAnswersOnly.send(TOKEN, conversation, Map.of("content", test.message(),
                     "clientKey", UUID.randomUUID().toString()));
-                var stored = drafts.get(TOKEN, conversation);
+                var stored = drafts.get(TOKEN, conversation, null);
                 assertEquals(original.get("id"), stored.get("id"));
                 var data = json.valueToTree(stored.get("data"));
                 assertEquals(test.serviceId(), data.path("serviceId").asLong());
@@ -271,7 +271,7 @@ class AiConversationBenchmarkTests {
             try {
                 drafts.patch(TOKEN, conversation, new AiBookingDraftService.Patch(null, null, Map.of("serviceId", test.serviceId())));
                 service.send(TOKEN, conversation, Map.of("content", test.message(), "clientKey", UUID.randomUUID().toString()));
-                var values = json.valueToTree(drafts.get(TOKEN, conversation)).path("data").path("answers")
+                var values = json.valueToTree(drafts.get(TOKEN, conversation, null)).path("data").path("answers")
                     .path(test.multiSelectField()).valueStream().map(JsonNode::asText).collect(java.util.stream.Collectors.toSet());
                 assertEquals(test.choices(), values);
             } finally {
@@ -306,7 +306,7 @@ class AiConversationBenchmarkTests {
             var stored = service.messages(TOKEN, conversation);
             assertEquals(testCase.path("messages").size() * 2, stored.size(), "Every turn must be saved exactly once.");
             String answer = stored.getLast().get("content").toString();
-            var draft = json.valueToTree(drafts.get(TOKEN, conversation));
+            var draft = json.valueToTree(drafts.get(TOKEN, conversation, null));
             var data = draft.path("data");
             result.put("answer", answer);
             result.put("draft", data);

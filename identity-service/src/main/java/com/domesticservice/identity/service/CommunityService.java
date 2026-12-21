@@ -145,10 +145,6 @@ public class CommunityService {
             notifyCommunity(author, user.id(), post, "comment-reaction:" + comment + ":" + user.id(), "Bình luận của bạn có tương tác mới");
         return commentView(post,user.id(),comment);
     }
-    @Transactional public Map<String,Object> like(String token,long id,Map<String,Object> b){
-        if(!(b.get("liked") instanceof Boolean liked))throw bad("Trạng thái thích không hợp lệ.");
-        var body=new HashMap<String,Object>();body.put("reaction",liked?"LIKE":null);return react(token,id,body);
-    }
     @Transactional public Map<String,Object> moderate(String token,long id,Map<String,Object> b){
         var user=accounts.authenticate(token,true);String status=Objects.toString(b.get("status"),""),note=Objects.toString(b.get("note"),"");
         if(!List.of("PENDING","PUBLISHED","HIDDEN").contains(status) || note.length()>2000)throw bad("Trạng thái kiểm duyệt không hợp lệ.");

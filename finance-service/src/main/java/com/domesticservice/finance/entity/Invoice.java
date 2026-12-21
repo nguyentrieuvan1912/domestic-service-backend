@@ -55,9 +55,6 @@ public class Invoice {
     @Column(name = "discount_amount", nullable = false)
     private Long discountAmount;
 
-    @Column(name = "vat_amount", nullable = false)
-    private Long vatAmount;
-
     @Column(name = "total_amount", nullable = false)
     private Long totalAmount;
 

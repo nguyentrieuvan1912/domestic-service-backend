@@ -60,12 +60,6 @@ public class Payment {
     @Column(name = "transaction_code", nullable = true, length = 160)
     private String transactionCode;
 
-    @Column(name = "qr_content", nullable = true, columnDefinition = "text")
-    private String qrContent;
-
-    @Column(name = "expires_at", nullable = true)
-    private Instant expiresAt;
-
     @Column(name = "status", nullable = false, length = 30)
     private String status;
 
@@ -84,10 +78,6 @@ public class Payment {
     @ManyToOne(fetch = FetchType.LAZY, optional = true)
     @JoinColumn(name = "order_id", referencedColumnName = "id", insertable = false, updatable = false)
     private Order order;
-
-    @OneToMany(mappedBy = "payment", fetch = FetchType.LAZY)
-    @Setter(AccessLevel.NONE)
-    private Set<PaymentWebhookEvent> paymentWebhookEventsByPayment = new LinkedHashSet<>();
 
     @OneToMany(mappedBy = "payment", fetch = FetchType.LAZY)
     @Setter(AccessLevel.NONE)

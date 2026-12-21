@@ -250,8 +250,8 @@ class AiRebookService {
         if (date == null) return reply(scheduled, "Mình đã ghi nhận **" + TIME.format(time) + "**. Bạn muốn đặt vào ngày nào?");
         if (time == null) return reply(scheduled, "Mình đã ghi nhận ngày **" + DATE.format(date) + "**. Bạn muốn bắt đầu lúc mấy giờ?");
         if (state.addressId() == 0 || state.paymentMethod() == null) return reply(scheduled, missing(token, state));
-        if (startsAt(scheduled).isBefore(OffsetDateTime.now(RebookSchedule.ZONE).plusHours(2))) {
-            return reply(state.schedule(null, null, null), "Bạn chọn lịch mới cách hiện tại ít nhất 2 giờ nhé. " + EXAMPLE);
+        if (startsAt(scheduled).isBefore(OffsetDateTime.now(RebookSchedule.ZONE).plusHours(1))) {
+            return reply(state.schedule(null, null, null), "Bạn chọn lịch mới cách hiện tại ít nhất 1 giờ nhé. " + EXAMPLE);
         }
         State priced;
         try {

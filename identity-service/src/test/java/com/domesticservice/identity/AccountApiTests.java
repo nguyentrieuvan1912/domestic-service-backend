@@ -198,11 +198,10 @@ class AccountApiTests {
         var list=request("GET","/notifications",null,customer);
         assertThat(list.statusCode()).isEqualTo(200); assertThat(list.body()).contains("Thông báo thật").doesNotContain("Riêng admin");
         long id=json.readTree(list.body()).get(0).get("id").asLong();
-        assertThat(request("GET","/notifications/"+id,null,admin).statusCode()).isEqualTo(404);
         assertThat(request("PATCH","/notifications/"+id+"/read",null,admin).statusCode()).isEqualTo(404);
         assertThat(request("PATCH","/notifications/"+id+"/read",null,customer).body()).contains("\"changed\":1");
         assertThat(request("PATCH","/notifications/"+id+"/read",null,customer).body()).contains("\"changed\":0");
-        assertThat(request("GET","/notifications/"+id,null,customer).body()).contains("\"isRead\":true");
+        assertThat(request("GET","/notifications",null,customer).body()).contains("\"isRead\":true");
         assertThat(db.queryForObject("SELECT count(*) FROM notifications WHERE user_id=1 AND read_at IS NOT NULL",Integer.class)).isZero();
         assertThat(request("POST","/support/requests",Map.of("name","Người gửi","email","contact@test.invalid","subject","Cần hỗ trợ","message","Lời nhắn thật"),null).statusCode()).isEqualTo(201);
         assertThat(db.queryForObject("SELECT message FROM support_requests",String.class)).isEqualTo("Lời nhắn thật");

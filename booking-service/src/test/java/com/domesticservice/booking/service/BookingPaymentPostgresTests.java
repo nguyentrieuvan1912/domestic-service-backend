@@ -150,6 +150,14 @@ class BookingPaymentPostgresTests {
   peer.paid=10000;bridge.reconcile(id);assertEquals("STAFF_ASSIGNED",status(id));
   var deadline=db.queryForObject("SELECT staff_response_deadline FROM bookings WHERE id=?",Timestamp.class,id);assertTrue(deadline.toInstant().isAfter(Instant.now().plusSeconds(290)));
  }
- @Test void unfilledOrderExpiresAndClosesAssignments(){long id=id(create("WALLET"));db.update("UPDATE bookings SET starts_at=?,ends_at=? WHERE id=?",Timestamp.from(Instant.now().plusSeconds(60)),Timestamp.from(Instant.now().plusSeconds(3660)),id);bridge.expire();assertEquals("NO_STAFF_FOUND",status(id));}
+ @Test void unfilledOrderExpiresAtThirtyMinutesBeforeStartAndClosesAssignments(){
+  long id=id(create("WALLET"));
+  db.update("UPDATE bookings SET starts_at=?,ends_at=? WHERE id=?",Timestamp.from(Instant.now().plusSeconds(35*60)),Timestamp.from(Instant.now().plusSeconds(95*60)),id);
+  bridge.expire();
+  assertEquals("AWAITING_PAYMENT",status(id),"Orders more than 30 minutes away must not expire yet");
+  db.update("UPDATE bookings SET starts_at=?,ends_at=? WHERE id=?",Timestamp.from(Instant.now().plusSeconds(29*60)),Timestamp.from(Instant.now().plusSeconds(89*60)),id);
+  bridge.expire();
+  assertEquals("NO_STAFF_FOUND",status(id),"Orders within 30 minutes without staff must auto-cancel");
+ }
  @Test void internalKeyIsRequired(){assertThrows(ResponseStatusException.class,()->bridge.authorize(null));assertThrows(ResponseStatusException.class,()->bridge.authorize("wrong"));bridge.authorize("test-key");}
 }

@@ -37,9 +37,6 @@ public class KnowledgeChunk {
     @Column(name = "content", nullable = false, columnDefinition = "text")
     private String content;
 
-    @Column(name = "search_vector", nullable = true, columnDefinition = "tsvector", insertable = false, updatable = false)
-    private String searchVector;
-
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "embedding", nullable = true, columnDefinition = "jsonb")
     private String embedding;

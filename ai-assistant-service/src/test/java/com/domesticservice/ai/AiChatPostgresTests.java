@@ -215,7 +215,7 @@ class AiChatPostgresTests {
         String token = "Bearer owner";
         long id = conversation();
         service.send(token, id, request("AC_SINGLE_TEST"));
-        var previous = drafts.get(token, id);
+        var previous = drafts.get(token, id, null);
         drafts.patch(token, id, new AiBookingDraftService.Patch(
             ((Number) previous.get("id")).longValue(), ((Number) previous.get("version")).longValue(),
             Map.of("addressId", 812, "promotionCode", "AC_ONLY")));
@@ -301,10 +301,10 @@ class AiChatPostgresTests {
         var draftTurn = request("CREATE_DRAFT_TEST");
         service.send(token, id, draftTurn);
         service.send(token, otherConversation, request("CREATE_DRAFT_TEST"));
-        long draftId = ((Number) drafts.get(token, id).get("id")).longValue();
+        long draftId = ((Number) drafts.get(token, id, null).get("id")).longValue();
         jdbc.update("""
-            INSERT INTO booking_drafts (conversation_id, customer_id, booking_id, status, expires_at, confirmed_at)
-            VALUES (?, 11, 900, 'CONFIRMED', now() + interval '1 hour', now())
+            INSERT INTO booking_drafts (conversation_id, customer_id, status, expires_at)
+            VALUES (?, 11, 'CONFIRMED', now() + interval '1 hour')
             """, id);
         jdbc.update("UPDATE ai_tool_calls SET draft_id=? WHERE message_id IN (SELECT id FROM ai_messages WHERE conversation_id=?)",
             draftId, id);
@@ -315,13 +315,13 @@ class AiChatPostgresTests {
         service.clear(token, id);
         service.clear(token, id);
         assertTrue(service.messages(token, id).isEmpty());
-        assertNull(drafts.get(token, id).get("id"));
+        assertNull(drafts.get(token, id, null).get("id"));
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM booking_drafts WHERE conversation_id=?", Integer.class, id));
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM ai_chat_turns WHERE conversation_id=?", Integer.class, id));
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM ai_tool_calls WHERE draft_id=?", Integer.class, draftId));
         assertEquals(409, assertThrows(ResponseStatusException.class, () -> service.send(token, id, draftTurn))
             .getStatusCode().value());
-        assertNotNull(drafts.get(token, otherConversation).get("id"));
+        assertNotNull(drafts.get(token, otherConversation, null).get("id"));
     }
 
     @Test
@@ -375,15 +375,15 @@ class AiChatPostgresTests {
         long version = (long) created.get("version");
         var updated = drafts.patch(token, conversation, new AiBookingDraftService.Patch(id, version,
             Map.of("quantity", 3)));
-        assertEquals(updated.get("version"), drafts.get(token, conversation).get("version"));
-        assertEquals(3, ((Number) ((Map<?, ?>) drafts.get(token, conversation).get("data")).get("quantity")).intValue());
+        assertEquals(updated.get("version"), drafts.get(token, conversation, null).get("version"));
+        assertEquals(3, ((Number) ((Map<?, ?>) drafts.get(token, conversation, null).get("data")).get("quantity")).intValue());
         assertEquals(2, ((Number) ((Map<?, ?>) updated.get("data")).get("packageId")).intValue());
         assertTrue(((java.util.List<?>) updated.get("missingSlots")).contains("answers.rooms"));
         assertEquals(409, assertThrows(ResponseStatusException.class, () ->
             drafts.patch(token, conversation, new AiBookingDraftService.Patch(id, version, Map.of("quantity", 2)))
         ).getStatusCode().value());
         assertEquals(404, assertThrows(ResponseStatusException.class, () ->
-            drafts.get("Bearer other", conversation)).getStatusCode().value());
+            drafts.get("Bearer other", conversation, null)).getStatusCode().value());
     }
 
     @Test
@@ -392,15 +392,15 @@ class AiChatPostgresTests {
         String token = "Bearer owner";
         var create = request("CREATE_DRAFT_TEST");
         var sent = service.send(token, conversation, create);
-        var initial = drafts.get(token, conversation);
+        var initial = drafts.get(token, conversation, null);
         assertNotNull(initial.get("id"));
         var json = new ObjectMapper();
         assertEquals(json.readTree(json.writeValueAsString(initial)),
             json.readTree(json.writeValueAsString(sent.get("bookingDraft"))));
         assertEquals(sent.get("messages"), service.send(token, conversation, create).get("messages"));
-        assertEquals(initial.get("version"), drafts.get(token, conversation).get("version"));
+        assertEquals(initial.get("version"), drafts.get(token, conversation, null).get("version"));
         service.send(token, conversation, request("CHANGE_QUANTITY_TEST"));
-        var data = (Map<?, ?>) drafts.get(token, conversation).get("data");
+        var data = (Map<?, ?>) drafts.get(token, conversation, null).get("data");
         assertEquals(3, ((Number) data.get("quantity")).intValue());
         assertEquals(2, ((Number) data.get("packageId")).intValue());
         assertEquals(812, ((Number) data.get("addressId")).intValue());
@@ -430,19 +430,19 @@ class AiChatPostgresTests {
             .header("Authorization", token).GET().build(), java.net.http.HttpResponse.BodyHandlers.ofString());
         assertEquals(200, reopened.statusCode(), reopened.body());
         assertEquals(card, json.readTree(reopened.body()));
-        var single = drafts.get(token, id);
+        var single = drafts.get(token, id, null);
         assertEquals(Map.of("serviceId", 5, "packageId", 12, "mode", "B", "quantity", 1,
             "requiredStaffCount", 1), single.get("data"));
         assertTrue(service.messages(token, id).getLast().get("content").toString().toLowerCase(java.util.Locale.ROOT).contains("bấm xác nhận"));
 
         service.send(token, id, request("AC_MULTIPLE_TEST"));
-        var multiple = (Map<?, ?>) drafts.get(token, id).get("data");
+        var multiple = (Map<?, ?>) drafts.get(token, id, null).get("data");
         assertEquals(3, multiple.get("quantity"));
         assertFalse(multiple.containsKey("requiredStaffCount"));
         assertTrue(service.messages(token, id).getLast().get("content").toString().contains("song song"));
 
         service.send(token, id, request("AC_STAFF_TEST"));
-        var ready = (Map<?, ?>) drafts.get(token, id).get("data");
+        var ready = (Map<?, ?>) drafts.get(token, id, null).get("data");
         assertEquals(3, ready.get("quantity"));
         assertEquals(2, ready.get("requiredStaffCount"));
         assertEquals("B", ready.get("mode"));
@@ -454,7 +454,7 @@ class AiChatPostgresTests {
         assertTrue(prompt.contains("Vị trí dàn nóng"));
         assertTrue(prompt.contains("Cần thang cao"));
 
-        var persisted = drafts.get(token, id);
+        var persisted = drafts.get(token, id, null);
         var answers = Map.of("airconType", "Âm trần cassette", "access", "Cần thang cao");
         drafts.patch(token, id, new AiBookingDraftService.Patch(
             ((Number) persisted.get("id")).longValue(), ((Number) persisted.get("version")).longValue(),

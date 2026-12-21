@@ -47,22 +47,6 @@ public class CustomerWithdrawalService {
         this.identity = new ServiceHttpClient(identityUrl);
     }
 
-    public Map<String, Object> options(String token) {
-        customer(token);
-        boolean automatic = payoutService != null && payoutService.automaticEnabled();
-        return Map.of(
-            "minimum", limits.minimum(),
-            "maximum", limits.maximum(),
-            "banks", banks.banks(),
-            "lookupAvailable", lookup.ready(),
-            "automatic", automatic,
-            "requiresAdminApproval", !automatic,
-            "message", automatic
-                ? "Yêu cầu rút được duyệt và tạo lệnh chuyển tự động qua payOS, không cần chờ Admin duyệt."
-                : "Yêu cầu cần được duyệt trước khi chuyển tiền."
-        );
-    }
-
     public Map<String, Object> lookup(String token, Map<String, Object> body) {
         long customer = customer(token);
         String code = FinanceOperationsService.text(body, "bankCode", 6, true);

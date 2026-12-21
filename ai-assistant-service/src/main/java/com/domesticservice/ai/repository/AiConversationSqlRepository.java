@@ -17,10 +17,6 @@ public class AiConversationSqlRepository {
         this.json = json;
     }
 
-    private long insert(String sql, Object... values) {
-        return db.insert(sql, values);
-    }
-
     public List<Map<String, Object>> ownedFindAiConversationsForUpdate(boolean lock, Object... args) {
         return db.queryForList("SELECT id FROM ai_conversations WHERE id=? AND customer_id=? AND audience='CUSTOMER'" + (lock ? " FOR UPDATE" : ""), args);
     }

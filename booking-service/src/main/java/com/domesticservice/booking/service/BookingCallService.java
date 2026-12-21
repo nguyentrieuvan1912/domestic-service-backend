@@ -16,7 +16,6 @@ public class BookingCallService {
     private final BookingOperationsService ops;private final BookingCallRepository repository;private final LiveKitService livekit;private final ObjectMapper json;private final TransactionTemplate tx;
     public BookingCallService(BookingOperationsService ops,BookingCallRepository repository,LiveKitService livekit,ObjectMapper json,PlatformTransactionManager manager){this.ops=ops;this.repository=repository;this.livekit=livekit;this.json=json;this.tx=new TransactionTemplate(manager);}
     private Map<String,Object> view(Map<String,Object> call,Map<String,Object> c){return Map.of("id",call.get("id"),"conversationId",c.get("id"),"bookingId",c.get("booking_id"),"callerId",call.get("caller_id"),"calleeId",call.get("callee_id"),"status",call.get("status"));}
-    public Map<String,Object> capabilities(String token){ops.actor(token,"STAFF","CUSTOMER");return Map.of("enabled",livekit.ready());}
     @Transactional public Map<String,Object> start(String token,long conversation,Map<String,Object> body){
         var user=ops.actor(token,"STAFF","CUSTOMER");long uid=ServiceHttpClient.userId(user);
         String key=Objects.toString(body.get("requestKey"),"");if(!key.matches("[A-Za-z0-9_-]{1,160}"))throw error(HttpStatus.BAD_REQUEST,"Mã cuộc gọi không hợp lệ.");

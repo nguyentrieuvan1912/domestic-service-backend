@@ -46,7 +46,6 @@ public class PayosClient {
         if (!ready()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
             "Chưa kết nối payOS. Cần cấu hình kênh thanh toán và tài khoản nhận tiền trước khi nạp.");
     }
-    public String expectedAccount() { return config.accountNumber(); }
     public boolean receivingAccountMatches(Map<String,Object> signedLink) {
         String account = Objects.toString(signedLink.get("accountNumber"), "");
         if (account.isBlank()) return false;

@@ -63,11 +63,6 @@ public class FinanceOperationsController {
     @GetMapping("/admin/bank-accounts/{id}/history")
     public List<Map<String,Object>> bankHistory(@RequestHeader(value="Authorization",required=false) String token,@PathVariable long id){return ops.bankHistory(token,id);}
 
-    @PatchMapping("/admin/bank-accounts/{id}")
-    public Map<String, Object> verify(@RequestHeader(value = "Authorization", required = false) String token, @PathVariable long id, @RequestBody Map<String, Object> b) {
-        return ops.verifyBank(token, id, b);
-    }
-
     @GetMapping("/admin/withdrawals")
     public List<Map<String, Object>> withdrawals(@RequestHeader(value = "Authorization", required = false) String token) {
         return ops.withdrawals(token);
@@ -93,11 +88,6 @@ public class FinanceOperationsController {
         return ops.invoices(token);
     }
 
-    @PostMapping("/bookings/{id}/payment")
-    public Map<String, Object> payment(@RequestHeader(value = "Authorization", required = false) String token, @PathVariable long id) {
-        return ops.paymentProvider(token, id);
-    }
-
     @GetMapping("/bookings/{id}/payment-status")
     public Map<String, Object> paymentStatus(@RequestHeader(value = "Authorization", required = false) String token, @PathVariable long id) {
         return ops.paymentStatus(token, id);
@@ -106,11 +96,6 @@ public class FinanceOperationsController {
     @GetMapping("/admin/policy")
     public Map<String, Object> policy(@RequestHeader(value = "Authorization", required = false) String token) {
         return ops.policy(token);
-    }
-
-    @PutMapping("/admin/policy")
-    public Map<String, Object> policy(@RequestHeader(value = "Authorization", required = false) String token, @RequestBody Map<String, Object> b) {
-        return ops.savePolicy(token, b);
     }
 
     @GetMapping("/admin/adjustments")

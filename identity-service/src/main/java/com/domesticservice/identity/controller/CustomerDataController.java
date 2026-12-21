@@ -57,11 +57,6 @@ public class CustomerDataController {
         return data.notifications(accounts.authenticate(token, false));
     }
 
-    @GetMapping("/notifications/{id}")
-    public Map<String, Object> notification(@RequestHeader(value = "Authorization", required = false) String token, @PathVariable long id) {
-        return data.notification(accounts.authenticate(token, false), id);
-    }
-
     @PatchMapping("/notifications/read-all")
     public Map<String, Integer> readAll(@RequestHeader(value = "Authorization", required = false) String token) {
         return data.markRead(accounts.authenticate(token, false), null);

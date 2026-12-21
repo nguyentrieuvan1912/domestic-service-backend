@@ -2,11 +2,7 @@ package com.domesticservice.booking.service;
 
 import com.domesticservice.booking.repository.JobEvidenceRepository;
 import com.domesticservice.common.web.ServiceHttpClient;
-import java.awt.image.BufferedImage;
-import java.io.*;
-import java.security.MessageDigest;
 import java.util.*;
-import javax.imageio.ImageIO;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -64,44 +60,12 @@ public class JobEvidenceService {
   return Map.of("type","image","dataUrl",dataUrl,"sha256",row.get("sha256"));
  }
 
- public String cloudRedirect(Map<String,Object> row) {
-  return cloud.evidenceAttachment((String)row.get("cloud_url"),false).url();
- }
- public record ValidImage(byte[] bytes,byte[] thumbnail,String mime,String hash,int width,int height){}
- static ValidImage validate(String encoded){
-  if(encoded==null || encoded.isBlank() || encoded.length()>2796204)throw error(HttpStatus.BAD_REQUEST,"Ảnh minh chứng phải là JPEG/PNG tối đa 2MB.");
-  try {
-   byte[] bytes=Base64.getDecoder().decode(encoded);if(bytes.length==0 || bytes.length>2097152)throw new IOException();
-   try(var input=ImageIO.createImageInputStream(new ByteArrayInputStream(bytes))){
-    var readers=ImageIO.getImageReaders(input);if(!readers.hasNext())throw new IOException();var reader=readers.next();
-    try {
-     reader.setInput(input,true,true);String format=reader.getFormatName().toLowerCase(Locale.ROOT);
-     if(!List.of("jpeg","jpg","png").contains(format))throw new IOException();
-     int width=reader.getWidth(0),height=reader.getHeight(0);if(width<1 || height<1 || (long)width*height>16000000)throw new IOException();
-     var original=reader.read(0);double scale=Math.min(1,640.0/Math.max(width,height));
-     var preview=new BufferedImage(Math.max(1,(int)(width*scale)),Math.max(1,(int)(height*scale)),BufferedImage.TYPE_INT_RGB);
-     var graphics=preview.createGraphics();graphics.setColor(java.awt.Color.WHITE);graphics.fillRect(0,0,preview.getWidth(),preview.getHeight());graphics.drawImage(original,0,0,preview.getWidth(),preview.getHeight(),null);graphics.dispose();
-     var output=new ByteArrayOutputStream();ImageIO.write(preview,"jpeg",output);
-     return new ValidImage(bytes,output.toByteArray(),format.equals("png")?"image/png":"image/jpeg",HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)),width,height);
-    }finally{reader.dispose();}
-   }
-  }catch(Exception ex){throw error(HttpStatus.BAD_REQUEST,"Không đọc được ảnh. Vui lòng dùng JPEG/PNG tối đa 2MB, độ phân giải tối đa 16 triệu điểm ảnh.");}
- }
- @Transactional
- public Map<String,Object> upload(String token,long id,Map<String,Object> body) {
-  var actor=ops.actor(token,"STAFF");
-  String stage=text(body,"stage",10,true), key=text(body,"requestKey",120,true);
-  validateRequest(stage,key);
-  var image=validate(Objects.toString(body.get("imageBase64"),""));
-  return persist(actor,id,stage,key,image.hash(),image,null);
- }
-
  @Transactional
  public Map<String,Object> uploadMedia(String token,long id,String stage,String key,MultipartFile file) {
   var actor=ops.actor(token,"STAFF");
   validateRequest(stage,key);
   var upload=cloud.prepareEvidence(file);
-  return persist(actor,id,stage,key,upload.fingerprint(),null,upload);
+  return persist(actor,id,stage,key,upload.fingerprint(),upload);
  }
 
  private static void validateRequest(String stage,String key) {
@@ -110,7 +74,7 @@ public class JobEvidenceService {
  }
 
  private Map<String,Object> persist(Map<String,Object> actor,long id,String stage,String key,String hash,
-                                    ValidImage legacy,ComplaintMediaService.Upload upload) {
+                                    ComplaintMediaService.Upload upload) {
   long staff=ServiceHttpClient.userId(actor);
   var job=lockJob(id,staff);
   var previous=repository.previous(id,staff,key);
@@ -124,22 +88,17 @@ public class JobEvidenceService {
   if(stage.equals("AFTER") && !"IN_PROGRESS".equals(job.assignment().get("execution_status")))
    throw error(HttpStatus.CONFLICT,"Chỉ được tải minh chứng sau khi ca đã bắt đầu.");
   long assignmentId=number(job.assignment(),"id");
-  if(legacy!=null && repository.count(assignmentId,stage)>=5)
-   throw error(HttpStatus.CONFLICT,"Mỗi mục được lưu tối đa 5 ảnh khi dùng phiên bản ứng dụng này.");
   if(repository.duplicate(id,staff,hash))
    throw error(HttpStatus.CONFLICT,"Tệp này đã có trong minh chứng của ca.");
   var conversation=repository.conversation(id,staff);
   if(!"ACTIVE".equals(conversation.get("status")))throw error(HttpStatus.CONFLICT,"Hội thoại của ca đã đóng.");
   long conversationId=number(conversation,"id");
-  var stored=legacy==null?cloud.uploadEvidence(upload):null;
-  boolean video=upload!=null && upload.type().equals("video");
-  String preview=stored==null?"data:image/jpeg;base64,"+Base64.getEncoder().encodeToString(legacy.thumbnail())
-      :cloud.evidenceAttachment(stored.url(),true).url();
+  var stored=cloud.uploadEvidence(upload);
+  boolean video=upload.type().equals("video");
+  String preview=cloud.evidenceAttachment(stored.url(),true).url();
   String caption=(video?"Video":"Ảnh")+" minh chứng "+(stage.equals("BEFORE")?"TRƯỚC":"SAU")+" thực hiện dịch vụ · "+job.booking().get("booking_code");
   long message=repository.message(conversationId,staff,caption,preview,key);
-  long evidence=stored==null
-      ?repository.save(id,assignmentId,staff,stage,key,legacy.mime(),legacy.bytes(),legacy.thumbnail(),hash,legacy.width(),legacy.height(),message)
-      :repository.saveCloud(id,assignmentId,staff,stage,key,video?"video/mp4":"image/jpeg",stored.url(),hash,stored.width(),stored.height(),message);
+  long evidence=repository.saveCloud(id,assignmentId,staff,stage,key,video?"video/mp4":"image/jpeg",stored.url(),hash,stored.width(),stored.height(),message);
   repository.audit(id,staff,Objects.toString(job.booking().get("status")),evidence,stage,
       json.writeValueAsString(Map.of("messageId",message,"conversationId",conversationId,"recipientId",job.booking().get("customer_id"),
           "senderId",staff,"senderName",Objects.toString(actor.get("fullName"),"Nhân viên"))));

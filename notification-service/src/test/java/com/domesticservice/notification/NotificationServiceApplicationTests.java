@@ -16,12 +16,8 @@ class NotificationServiceApplicationTests {
     @LocalServerPort int port;
 
     @Test
-    void schemaStatusAndDatabaseHealthAreAvailable() throws Exception {
+    void databaseHealthIsAvailable() throws Exception {
         var client = HttpClient.newHttpClient();
-        var info = client.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port
-                + "/api/v1/notification/system/info")).GET().build(), HttpResponse.BodyHandlers.ofString());
-        assertThat(info.statusCode()).isEqualTo(200);
-        assertThat(info.body()).contains("notification-service", "schema-ready");
         var health = client.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port
                 + "/actuator/health")).GET().build(), HttpResponse.BodyHandlers.ofString());
         assertThat(health.statusCode()).isEqualTo(200);

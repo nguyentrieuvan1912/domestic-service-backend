@@ -13,10 +13,6 @@ public class IdentityOperationsSqlRepository {
         this.db = db;
     }
 
-    private long insert(String sql, Object... values) {
-        return db.insert(sql, values);
-    }
-
     public List<Map<String, Object>> eventFindUsers(Object... args) {
         return db.queryForList("SELECT id,role FROM users WHERE id=?", args);
     }

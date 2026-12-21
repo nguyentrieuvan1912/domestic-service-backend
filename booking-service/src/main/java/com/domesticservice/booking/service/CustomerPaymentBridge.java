@@ -46,8 +46,10 @@ public class CustomerPaymentBridge {
   return "MODE_A".equals(booking.get("booking_mode"))?db.queryForList("SELECT staff_id FROM booking_assignments WHERE booking_id=? AND status='ASSIGNED'",Long.class,id):List.of();
  }
 
+ static final long UNFILLED_CANCEL_CUTOFF_SECONDS = 30L * 60L;
+
  private boolean tooLate(Map<String,Object> booking) {
-  return !((java.sql.Timestamp)booking.get("starts_at")).toInstant().isAfter(java.time.Instant.now().plusSeconds(300));
+  return !((java.sql.Timestamp)booking.get("starts_at")).toInstant().isAfter(java.time.Instant.now().plusSeconds(UNFILLED_CANCEL_CUTOFF_SECONDS));
  }
 
  private void dispatch(long id,Map<String,Object> booking,List<Long> invited,List<Map<String,Object>> profiles,long customer,boolean cash) {
@@ -90,14 +92,17 @@ public class CustomerPaymentBridge {
    }
   });
  }
- // Unfilled matching and unpaid drafts end at the last safe dispatch time. Finance retries refunds independently.
+ // Unfilled matching and unpaid drafts end 30 minutes before shift start. Finance retries refunds independently.
  @org.springframework.scheduling.annotation.Scheduled(fixedDelay=10000,initialDelay=20000)
- public void expire(){for(long id:db.queryForList("SELECT id FROM bookings WHERE (status='MATCHING' OR (payment_method<>'CASH' AND status='AWAITING_PAYMENT')) AND starts_at<=now()+interval '5 minutes' ORDER BY starts_at LIMIT 30",Long.class))tx.executeWithoutResult(state->{
+ public void expire(){for(long id:db.queryForList("SELECT id FROM bookings WHERE (status='MATCHING' OR (payment_method<>'CASH' AND status='AWAITING_PAYMENT')) AND starts_at<=now()+interval '30 minutes' ORDER BY starts_at LIMIT 30",Long.class))tx.executeWithoutResult(state->{
   var b=db.queryForMap("SELECT * FROM bookings WHERE id=? FOR UPDATE",id);
   if(!List.of("MATCHING","AWAITING_PAYMENT").contains(b.get("status")))return;
-  db.update("UPDATE booking_assignments SET status='CANCELLED',execution_status='CANCELLED',cancellation_reason='Không kết nối đủ nhân viên trước giờ làm' WHERE booking_id=? AND status IN ('ASSIGNED','ACCEPTED')",id);
+  boolean cash="CASH".equals(b.get("payment_method"));
+  String reason=cash?"Không kết nối đủ nhân viên trước giờ làm 30 phút.":"Không kết nối đủ nhân viên trước giờ làm 30 phút; hoàn tiền thanh toán về ví.";
+  db.update("UPDATE bookings SET cancel_reason=?,cancelled_at=now(),cancelled_by_type='SYSTEM' WHERE id=?",reason,id);
+  db.update("UPDATE booking_assignments SET status='CANCELLED',execution_status='CANCELLED',cancellation_reason='Không kết nối đủ nhân viên trước giờ làm 30 phút' WHERE booking_id=? AND status IN ('ASSIGNED','ACCEPTED')",id);
   db.update("UPDATE staff_reservations SET status='CANCELLED' WHERE booking_id=? AND status IN ('HELD','CONFIRMED')",id);
   db.update("UPDATE conversations SET status='CLOSED',closed_at=now() WHERE booking_id=?",id);
-  flow.transition(b,"NO_STAFF_FOUND",0,"SYSTEM","Không kết nối đủ nhân viên trước giờ làm; hoàn tiền thanh toán về ví.");
+  flow.transition(b,"NO_STAFF_FOUND",0,"SYSTEM",reason);
  });}
 }

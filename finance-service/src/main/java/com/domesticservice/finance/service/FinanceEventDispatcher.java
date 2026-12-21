@@ -51,8 +51,21 @@ public class FinanceEventDispatcher {
                         recipients.addAll(repository.dispatchFindPayments(Long.class, event.get("aggregate_id")));
                     else if ("STAFF".equals(event.get("aggregate_type")) && event.get("aggregate_id") instanceof Number n)
                         recipients.add(n.longValue());
-                    if (!recipients.isEmpty())
-                        identity.internalEvent(key, Map.of("eventKey", "finance:" + id, "userIds", recipients, "type", "PAYMENT".equals(event.get("aggregate_type")) ? "PAYMENT_SUCCESS" : "INCOME_UPDATE", "title", "Cập nhật tài chính", "content", Objects.toString(payload.get("message"), "Thanh toán đã được Finance ghi nhận."), "referenceId", event.get("aggregate_id"), "data", payload));
+                    if (!recipients.isEmpty()) {
+                        boolean isDiscipline = "DISCIPLINE".equals(event.get("event_type"));
+                        String notifType = "PAYMENT".equals(event.get("aggregate_type"))
+                            ? "PAYMENT_SUCCESS"
+                            : isDiscipline ? "SYSTEM" : "INCOME_UPDATE";
+                        String notifTitle = isDiscipline ? "Thông báo phạt cảnh cáo / kỷ luật ca làm" : "Cập nhật tài chính";
+                        identity.internalEvent(key, Map.of(
+                            "eventKey", "finance:" + id,
+                            "userIds", recipients,
+                            "type", notifType,
+                            "title", notifTitle,
+                            "content", Objects.toString(payload.get("message"), "Thanh toán đã được Finance ghi nhận."),
+                            "referenceId", event.get("aggregate_id"),
+                            "data", payload));
+                    }
                     repository.dispatchUpdateOutboxEvents(id);
                 } catch (RuntimeException error) {
                     repository.dispatchUpdateOutboxEvents2(id);

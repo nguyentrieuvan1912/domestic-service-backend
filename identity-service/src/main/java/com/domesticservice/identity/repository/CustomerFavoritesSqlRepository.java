@@ -13,10 +13,6 @@ public class CustomerFavoritesSqlRepository {
         this.db = db;
     }
 
-    private long insert(String sql, Object... values) {
-        return db.insert(sql, values);
-    }
-
     public <T> List<T> listFindCustomerFavorites(Class<T> type, Object... args) {
         return db.queryForList("SELECT service_id FROM customer_favorites WHERE customer_id=? ORDER BY created_at DESC", type, args);
     }

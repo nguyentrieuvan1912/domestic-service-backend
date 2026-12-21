@@ -3,8 +3,8 @@ VALUES (1,2,'Demo AI booking','ENDED','2026-09-30T00:00:00Z','2026-09-30T01:00:0
 INSERT INTO ai_messages(id,conversation_id,sender_type,content,suggestions) VALUES
 (2,1,'USER','Demo: dat don dep 2 gio','[]'),
 (3,1,'ASSISTANT','Demo preview; no real AI request was made','[{"type":"SERVICE","referenceId":"1"}]') ON CONFLICT DO NOTHING;
-INSERT INTO booking_drafts(id,conversation_id,customer_id,draft_data,preview_snapshot,quote_id,booking_id,status,created_at,expires_at,confirmed_at)
-VALUES (4,1,2,'{"demo":true,"serviceId":"1","areaM2":60}','{"demo":true,"totalAmount":200000}',1,1,'CONFIRMED','2026-09-30T00:00:00Z','2026-09-30T01:00:00Z','2026-09-30T00:30:00Z') ON CONFLICT DO NOTHING;
+INSERT INTO booking_drafts(id,conversation_id,customer_id,draft_data,status,created_at,expires_at)
+VALUES (4,1,2,'{"demo":true,"serviceId":"1","areaM2":60}','CONFIRMED','2026-09-30T00:00:00Z','2026-09-30T01:00:00Z') ON CONFLICT DO NOTHING;
 INSERT INTO ai_tool_calls(id,message_id,draft_id,tool_name,arguments,result,status)
 VALUES (5,3,4,'preview_booking','{"demo":true}','{"demo":true,"totalAmount":200000}','SUCCEEDED') ON CONFLICT DO NOTHING;
 INSERT INTO knowledge_documents(id,title,content)

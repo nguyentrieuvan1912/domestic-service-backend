@@ -163,11 +163,11 @@ class CustomerWalletPostgresTests {
     }
 
     Map<String,Object> book(String method){return new LinkedHashMap<>(Map.of("id",staff,"customerId",staff,"totalAmount",10000L,"pricingConfirmed",true,"status","AWAITING_PAYMENT","paymentMethod",method));}
-    @Test void insufficientWalletCannotCreatePayment(){peer.books.put(staff,book("WALLET"));assertThrows(ResponseStatusException.class,()->wallet.pay(token(),staff));assertEquals(0,balance());assertEquals(0,db.queryForObject("SELECT count(*) FROM customer_booking_payments WHERE booking_id=?",Integer.class,staff));}
+    @Test void insufficientWalletCannotCreatePayment(){peer.books.put(staff,book("WALLET"));assertThrows(ResponseStatusException.class,()->wallet.pay(token(),staff,null));assertEquals(0,balance());assertEquals(0,db.queryForObject("SELECT count(*) FROM customer_booking_payments WHERE booking_id=?",Integer.class,staff));}
     @Test void concurrentWalletPaymentAndRefundAreExactlyOnce() throws Exception {
         long topup=create();peer.paid(topup,10000);service.refresh(token(),topup,false);
         var book=book("WALLET");peer.books.put(staff,book);
-        try(var pool=Executors.newFixedThreadPool(2)){var one=pool.submit(()->wallet.pay(token(),staff));var two=pool.submit(()->wallet.pay(token(),staff));one.get();two.get();}
+        try(var pool=Executors.newFixedThreadPool(2)){var one=pool.submit(()->wallet.pay(token(),staff,null));var two=pool.submit(()->wallet.pay(token(),staff,null));one.get();two.get();}
         assertEquals(0,balance());assertEquals(10000L,wallet.status(staff).get("paidAmount"));
         book.put("status","CANCELLED");
         try(var pool=Executors.newFixedThreadPool(2)){var one=pool.submit(()->wallet.reconcile(staff));var two=pool.submit(()->wallet.reconcile(staff));one.get();two.get();}
@@ -176,7 +176,7 @@ class CustomerWalletPostgresTests {
     }
     @Test void qrCannotSpendExistingBalanceBeforeProviderConfirmsAndLatePaymentRefunds(){
         var book=book("BANK_TRANSFER_QR");peer.books.put(staff,book);
-        var result=wallet.pay(token(),staff);var topup=(Map<?,?>)result.get("topup");long id=((Number)topup.get("id")).longValue();
+        var result=wallet.pay(token(),staff,null);var topup=(Map<?,?>)result.get("topup");long id=((Number)topup.get("id")).longValue();
         assertEquals(0L,wallet.status(staff).get("paidAmount"));assertEquals(0,balance());
         peer.paid(id,5000);service.refresh(token(),id,false);assertEquals(0L,wallet.status(staff).get("paidAmount"));
         book.put("status","CANCELLED");peer.paid(id,10000);service.refresh(token(),id,false);
@@ -184,12 +184,12 @@ class CustomerWalletPostgresTests {
         assertEquals(10000,balance());assertEquals(10000L,wallet.status(staff).get("refundedAmount"));
     }
     @Test void qrOverpaymentPaysOnlyOrderAndKeepsDifferenceInWallet(){
-        peer.books.put(staff,book("BANK_TRANSFER_QR"));var result=wallet.pay(token(),staff);long id=((Number)((Map<?,?>)result.get("topup")).get("id")).longValue();
+        peer.books.put(staff,book("BANK_TRANSFER_QR"));var result=wallet.pay(token(),staff,null);long id=((Number)((Map<?,?>)result.get("topup")).get("id")).longValue();
         peer.paid(id,12000);service.refresh(token(),id,false);assertEquals(2000,balance());assertEquals(10000L,wallet.status(staff).get("paidAmount"));
         peer.books.get(staff).put("status","NO_STAFF_FOUND");wallet.reconcile(staff);assertEquals(12000,balance());
     }
     @Test void walletOwnershipAndInternalKeyAreEnforced(){
-        peer.books.put(staff,book("WALLET"));assertThrows(ResponseStatusException.class,()->wallet.pay("Bearer "+(staff+1),staff));
+        peer.books.put(staff,book("WALLET"));assertThrows(ResponseStatusException.class,()->wallet.pay("Bearer "+(staff+1),staff,null));
         assertThrows(ResponseStatusException.class,()->wallet.authorize("wrong"));wallet.authorize("test-internal");
     }
     long bookingQr() {

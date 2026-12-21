@@ -38,9 +38,6 @@ public class Reward {
     @Column(name = "period_end", nullable = false)
     private LocalDate periodEnd;
 
-    @Column(name = "rank", nullable = true)
-    private Integer rank;
-
     @Column(name = "revenue", nullable = false)
     private Long revenue;
 

@@ -7,8 +7,7 @@ import java.util.*;
 import org.hibernate.query.NativeQuery;
 import org.springframework.core.convert.support.DefaultConversionService;
 import org.springframework.dao.*;
-import org.springframework.jdbc.core.*;
-import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.LinkedCaseInsensitiveMap;
@@ -100,20 +99,8 @@ public class NativeQueryExecutor {
         return values.getFirst();
     }
 
-    public Map<String, Object> queryForMap(String sql, Object... args) {
-        return single(queryForList(sql, args));
-    }
-
     public <T> T queryForObject(String sql, Class<T> type, Object... args) {
         return single(queryForList(sql, type, args));
-    }
-
-    public <T> List<T> query(String sql, RowMapper<T> mapper, Object... args) {
-        return jdbc.query(sql, mapper, args);
-    }
-
-    public <T> T queryForObject(String sql, RowMapper<T> mapper, Object... args) {
-        return jdbc.queryForObject(sql, mapper, args);
     }
 
     @Transactional
@@ -121,23 +108,5 @@ public class NativeQueryExecutor {
         int count = wallClockQuery(sql, args) ? jdbc.update(sql, args) : query(sql, args).executeUpdate();
         entityManager.clear();
         return count;
-    }
-
-    @Transactional
-    public void execute(String sql) {
-        jdbc.execute(sql);
-    }
-
-    @Transactional
-    public long insert(String sql, Object... values) {
-        entityManager.flush();
-        var key = new GeneratedKeyHolder();
-        jdbc.update(connection -> {
-            var statement = connection.prepareStatement(sql, new String[] { "id" });
-            for (int i = 0; i < values.length; i++) statement.setObject(i + 1, values[i]);
-            return statement;
-        }, key);
-        entityManager.clear();
-        return Objects.requireNonNull(key.getKey()).longValue();
     }
 }

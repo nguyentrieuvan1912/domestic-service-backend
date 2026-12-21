@@ -85,10 +85,6 @@ public class ChatWebSocketHub extends TextWebSocketHandler {
         }
     }
 
-    public int activeConnections() {
-        return sessionsByUser.values().stream().mapToInt(Set::size).sum();
-    }
-
     private void deliverToUser(long userId, String payload) {
         Set<WebSocketSession> sessions = sessionsByUser.get(userId);
         if (sessions == null || sessions.isEmpty()) return;

@@ -34,10 +34,4 @@ public class AdministrativeUnit {
 
     @Column(name = "unit_type", nullable = false, length = 20)
     private String unitType;
-
-    @Column(name = "effective_from", nullable = false)
-    private LocalDate effectiveFrom;
-
-    @Column(name = "source_url", nullable = false, columnDefinition = "text")
-    private String sourceUrl;
 }

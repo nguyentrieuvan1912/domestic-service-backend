@@ -11,8 +11,6 @@ services:
       CATALOG_DB_PASSWORD: ${CATALOG_DB_PASSWORD:-local_catalog_change_me}
       BOOKING_DB_USER: ${BOOKING_DB_USER:-booking_app}
       BOOKING_DB_PASSWORD: ${BOOKING_DB_PASSWORD:-local_booking_change_me}
-      REDIS_HOST: redis
-      REDIS_PORT: 6379
       FINANCE_DB_USER: ${FINANCE_DB_USER:-finance_app}
       FINANCE_DB_PASSWORD: ${FINANCE_DB_PASSWORD:-local_finance_change_me}
       AI_DB_USER: ${AI_DB_USER:-ai_app}
@@ -71,7 +69,6 @@ services:
       IDENTITY_DB_USER: ${IDENTITY_DB_USER:-identity_app}
       IDENTITY_DB_PASSWORD: ${IDENTITY_DB_PASSWORD:-local_identity_change_me}
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
-      IDENTITY_SERVICE_URL: http://identity-service:8080
       CATALOG_SERVICE_URL: http://catalog-service:8080
       BOOKING_SERVICE_URL: http://booking-service:8080
       FINANCE_SERVICE_URL: http://finance-service:8080
@@ -95,10 +92,9 @@ services:
       DB_PORT: 5432
       CATALOG_DB_USER: ${CATALOG_DB_USER:-catalog_app}
       CATALOG_DB_PASSWORD: ${CATALOG_DB_PASSWORD:-local_catalog_change_me}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
       IDENTITY_SERVICE_URL: http://identity-service:8080
-      CATALOG_SERVICE_URL: http://catalog-service:8080
       BOOKING_SERVICE_URL: http://booking-service:8080
-      FINANCE_SERVICE_URL: http://finance-service:8080
     ports:
       - "127.0.0.1:8082:8080"
     depends_on:
@@ -130,7 +126,6 @@ services:
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
       IDENTITY_SERVICE_URL: http://identity-service:8080
       CATALOG_SERVICE_URL: http://catalog-service:8080
-      BOOKING_SERVICE_URL: http://booking-service:8080
       FINANCE_SERVICE_URL: http://finance-service:8080
     ports:
       - "127.0.0.1:8083:8080"
@@ -185,9 +180,7 @@ services:
       FINANCE_DB_PASSWORD: ${FINANCE_DB_PASSWORD:-local_finance_change_me}
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
       IDENTITY_SERVICE_URL: http://identity-service:8080
-      CATALOG_SERVICE_URL: http://catalog-service:8080
       BOOKING_SERVICE_URL: http://booking-service:8080
-      FINANCE_SERVICE_URL: http://finance-service:8080
     ports:
       - "127.0.0.1:8084:8080"
     depends_on:

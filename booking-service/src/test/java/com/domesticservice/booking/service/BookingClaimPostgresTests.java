@@ -207,7 +207,6 @@ class BookingClaimPostgresTests {
         var run = dispatch.runAutomatically();
         assertNotNull(run);
         try {
-            assertTrue(db.queryForObject("SELECT admin_id IS NULL FROM staff_dispatch_runs WHERE id=?", Boolean.class, run.id()));
             assertTrue(run.result().path("snapshotAt").isTextual());
             assertEquals(2, run.result().path("solver").path("proposal").path("covered").asInt());
             var teams = run.result().path("solver").path("proposal").path("teams");

@@ -57,8 +57,6 @@ management:
     health:
       show-details: never
 clients:
-  identity:
-    base-url: ${IDENTITY_SERVICE_URL:http://localhost:8081}
   catalog:
     base-url: ${CATALOG_SERVICE_URL:http://localhost:8082}
   booking:

@@ -43,16 +43,6 @@ public class BookingDraft {
     @Column(name = "missing_slots", nullable = false, columnDefinition = "jsonb")
     private String missingSlots;
 
-    @JdbcTypeCode(SqlTypes.JSON)
-    @Column(name = "preview_snapshot", nullable = true, columnDefinition = "jsonb")
-    private String previewSnapshot;
-
-    @Column(name = "quote_id", nullable = true)
-    private Long quoteId;
-
-    @Column(name = "booking_id", nullable = true)
-    private Long bookingId;
-
     @Column(name = "status", nullable = false, length = 20)
     private String status;
 
@@ -62,9 +52,6 @@ public class BookingDraft {
 
     @Column(name = "expires_at", nullable = false)
     private Instant expiresAt;
-
-    @Column(name = "confirmed_at", nullable = true)
-    private Instant confirmedAt;
 
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;

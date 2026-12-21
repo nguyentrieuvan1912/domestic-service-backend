@@ -42,18 +42,11 @@ public class CommunityController {
         return service.comment(token, id, b);
     }
 
-    @PatchMapping("/community/posts/{id}/like")
-    public Map<String, Object> like(@RequestHeader(value = "Authorization", required = false) String token, @PathVariable long id, @RequestBody Map<String, Object> b) {
-        return service.like(token, id, b);
-    }
-
     @PatchMapping("/admin/community/posts/{id}")
     public Map<String, Object> moderate(@RequestHeader(value = "Authorization", required = false) String token, @PathVariable long id, @RequestBody Map<String, Object> b) {
         return service.moderate(token, id, b);
     }
 
-    @GetMapping("/community/posts/{id}")
-    public Map<String,Object> post(@RequestHeader(value="Authorization",required=false) String token,@PathVariable long id){return service.post(token,id);}
     @GetMapping("/community/posts/{id}/comments")
     public Map<String,Object> comments(@RequestHeader(value="Authorization",required=false) String token,@PathVariable long id,@RequestParam(required=false) Long before,@RequestParam(required=false) Long after){return service.comments(token,id,before,after);}
     @PatchMapping("/community/posts/{id}/reaction")

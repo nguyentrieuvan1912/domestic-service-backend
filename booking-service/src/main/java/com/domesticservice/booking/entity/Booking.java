@@ -70,9 +70,6 @@ public class Booking {
     @Column(name = "ends_at", nullable = false)
     private Instant endsAt;
 
-    @Column(name = "timezone", nullable = false, length = 60)
-    private String timezone;
-
     @Column(name = "required_staff_count", nullable = false)
     private Integer requiredStaffCount;
 
@@ -87,10 +84,6 @@ public class Booking {
 
     @Column(name = "total_amount", nullable = false)
     private Long totalAmount;
-
-    @JdbcTypeCode(SqlTypes.CHAR)
-    @Column(name = "currency", nullable = false, length = 3, columnDefinition = "char(3)")
-    private String currency;
 
     @Column(name = "promotion_id", nullable = true)
     private Long promotionId;
@@ -118,9 +111,6 @@ public class Booking {
 
     @Column(name = "cancelled_at", nullable = true)
     private Instant cancelledAt;
-
-    @Column(name = "confirmed_at", nullable = true)
-    private Instant confirmedAt;
 
     @Column(name = "started_at", nullable = true)
     private Instant startedAt;
@@ -167,10 +157,6 @@ public class Booking {
     @OneToMany(mappedBy = "booking", fetch = FetchType.LAZY)
     @Setter(AccessLevel.NONE)
     private Set<BookingIncident> bookingIncidentsByBooking = new LinkedHashSet<>();
-
-    @OneToMany(mappedBy = "booking", fetch = FetchType.LAZY)
-    @Setter(AccessLevel.NONE)
-    private Set<BookingRequirementAnswer> bookingRequirementAnswersByBooking = new LinkedHashSet<>();
 
     @OneToMany(mappedBy = "booking", fetch = FetchType.LAZY)
     @Setter(AccessLevel.NONE)

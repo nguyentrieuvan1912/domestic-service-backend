@@ -1,9 +1,9 @@
 INSERT INTO orders(id,booking_id,order_code,subtotal,add_on_amount,discount_amount,total_amount,payment_method,status) VALUES
 (1,1,'DEMO-ORDER-001',180000,20000,0,200000,'BANK_TRANSFER_QR','FINALIZED'),
 (2,2,'DEMO-ORDER-002',180000,0,30000,150000,'BANK_TRANSFER_QR','CANCELLED') ON CONFLICT DO NOTHING;
-INSERT INTO order_details(id,order_id,item_type,reference_id,item_name,quantity,unit_price,total_price) VALUES
-(1,1,'PACKAGE',1,'Demo 2 hours',1,180000,180000),
-(2,1,'ADD_ON',1,'Demo extra cleaning',1,20000,20000) ON CONFLICT DO NOTHING;
+INSERT INTO order_details(id,order_id,item_type,item_name,quantity,unit_price,total_price) VALUES
+(1,1,'PACKAGE','Demo 2 hours',1,180000,180000),
+(2,1,'ADD_ON','Demo extra cleaning',1,20000,20000) ON CONFLICT DO NOTHING;
 INSERT INTO payments(id,booking_id,customer_id,order_id,payment_code,amount,payment_method,provider,transaction_code,status,paid_at) VALUES
 (1,1,2,1,'DEMO-PAY-001',200000,'BANK_TRANSFER_QR','DEV_STUB','DEMO-TXN-001','PAID','2026-09-30T04:00:00Z'),
 (2,2,2,2,'DEMO-PAY-002',150000,'BANK_TRANSFER_QR','DEV_STUB','DEMO-TXN-002','REFUNDED','2026-10-01T04:30:00Z') ON CONFLICT DO NOTHING;
@@ -31,8 +31,6 @@ INSERT INTO wallet_transactions(id,balance_id,direction,bucket,transaction_type,
 (2,1,'CREDIT','AVAILABLE','REWARD',10000,1,'demo-reward-001'),
 (3,1,'DEBIT','AVAILABLE','PENALTY',5000,1,'demo-penalty-001'),
 (4,1,'DEBIT','AVAILABLE','WITHDRAWAL',40000,1,'demo-withdrawal-001') ON CONFLICT DO NOTHING;
-INSERT INTO payment_webhook_events(id,provider,provider_event_id,payment_id,payload,status)
-VALUES (1,'DEV_STUB','DEMO-EVENT-001',1,'{"demo":true,"description":"Synthetic rejected webhook example; no actual bank event"}','REJECTED') ON CONFLICT DO NOTHING;
 
 -- Explicit fixture IDs must also advance identity sequences on a freshly cloned database.
 DO $$

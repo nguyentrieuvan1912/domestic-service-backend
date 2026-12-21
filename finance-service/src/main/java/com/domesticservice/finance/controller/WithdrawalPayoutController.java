@@ -21,6 +21,6 @@ public class WithdrawalPayoutController {
     public Map<String,Object> connection(@RequestHeader(value="Authorization",required=false) String token){return service.connection(token);}
     @PostMapping("/admin/withdrawals/{id}/payout")
     public Map<String,Object> dispatch(@RequestHeader(value="Authorization",required=false) String token,@PathVariable long id,@RequestBody Map<String,Object> body){return service.dispatch(token,id,Boolean.TRUE.equals(body.get("confirmed")));}
-    @PostMapping({"/admin/withdrawals/{id}/refresh","/staff/me/withdrawals/{id}/refresh"})
+    @PostMapping("/admin/withdrawals/{id}/refresh")
     public Map<String,Object> refresh(@RequestHeader(value="Authorization",required=false) String token,@PathVariable long id){return service.refresh(token,id);}
 }

@@ -53,13 +53,6 @@ public class PriceQuote {
     @Column(name = "total_amount", nullable = false)
     private Long totalAmount;
 
-    @JdbcTypeCode(SqlTypes.CHAR)
-    @Column(name = "currency", nullable = false, length = 3, columnDefinition = "char(3)")
-    private String currency;
-
-    @Column(name = "quote_version", nullable = false)
-    private Long quoteVersion;
-
     @Column(name = "expires_at", nullable = false)
     private Instant expiresAt;
 
@@ -74,9 +67,6 @@ public class PriceQuote {
 
     @Column(name = "consumed_booking_id", nullable = true)
     private Long consumedBookingId;
-
-    @Column(name = "released_at", nullable = true)
-    private Instant releasedAt;
 
     @ManyToOne(fetch = FetchType.LAZY, optional = true)
     @JoinColumn(name = "package_id", referencedColumnName = "id", insertable = false, updatable = false)

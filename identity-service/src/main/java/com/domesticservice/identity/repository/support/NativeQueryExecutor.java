@@ -60,14 +60,14 @@ public class NativeQueryExecutor {
         return value;
     }
 
-    private boolean wallClockQuery(String sql, Object... args) {
+    private boolean wallClockQuery(Object... args) {
         // SQL TIME is a wall-clock time, unlike UTC instants. Preserve the existing
         // JDBC policy representation for schedules instead of shifting it by a zone.
-        return sql.toLowerCase(Locale.ROOT).contains("staff_availabilities") || Arrays.stream(args).anyMatch(value -> value instanceof java.sql.Time || value instanceof LocalTime);
+        return Arrays.stream(args).anyMatch(value -> value instanceof java.sql.Time || value instanceof LocalTime);
     }
 
     public List<Map<String, Object>> queryForList(String sql, Object... args) {
-        if (wallClockQuery(sql, args))
+        if (wallClockQuery(args))
             return jdbc.queryForList(sql, args);
         return query(sql, args).setTupleTransformer((tuple, aliases) -> {
             Map<String, Object> row = new LinkedCaseInsensitiveMap<>();
@@ -118,14 +118,9 @@ public class NativeQueryExecutor {
 
     @Transactional
     public int update(String sql, Object... args) {
-        int count = wallClockQuery(sql, args) ? jdbc.update(sql, args) : query(sql, args).executeUpdate();
+        int count = wallClockQuery(args) ? jdbc.update(sql, args) : query(sql, args).executeUpdate();
         entityManager.clear();
         return count;
-    }
-
-    @Transactional
-    public void execute(String sql) {
-        jdbc.execute(sql);
     }
 
     @Transactional

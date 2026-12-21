@@ -308,10 +308,6 @@ public class BookingWorkflowSqlRepository {
     public List<Map<String, Object>> publicReviewsFindReviews(Object... args) {
         return db.queryForList("SELECT id,rating,comment,images::text AS images,created_at AS \"createdAt\" FROM reviews WHERE service_id=? AND moderation_status IN ('PUBLISHED','RESOLVED') ORDER BY created_at DESC LIMIT 100", args);
     }
-
-    public List<Map<String, Object>> publicReviewStatsCountReviews(Object... args) {
-        return db.queryForList("SELECT service_id AS \"serviceId\",count(*) AS \"reviewCount\",avg(rating) AS rating FROM reviews WHERE moderation_status IN ('PUBLISHED','RESOLVED') GROUP BY service_id", args);
-    }
     public void lockComplaint(long reporter, String requestKey) {
         db.queryForList("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", "complaint:" + reporter + ":" + requestKey);
     }

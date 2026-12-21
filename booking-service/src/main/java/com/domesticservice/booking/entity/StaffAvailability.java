@@ -41,9 +41,6 @@ public class StaffAvailability {
     @Column(name = "end_time", nullable = false)
     private LocalTime endTime;
 
-    @Column(name = "timezone", nullable = false, length = 60)
-    private String timezone;
-
     @Column(name = "status", nullable = false, length = 20)
     private String status;
 }

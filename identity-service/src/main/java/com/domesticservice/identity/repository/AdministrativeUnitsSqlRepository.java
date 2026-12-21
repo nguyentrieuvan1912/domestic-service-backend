@@ -13,10 +13,6 @@ public class AdministrativeUnitsSqlRepository {
         this.db = db;
     }
 
-    private long insert(String sql, Object... values) {
-        return db.insert(sql, values);
-    }
-
     public List<Map<String, Object>> hcmFindAdministrativeUnits(Object... args) {
         return db.query("SELECT id,name,unit_type FROM administrative_units WHERE province='TP. Hồ Chí Minh' ORDER BY name,id", (rs, row) -> Map.<String, Object>of("id", rs.getLong("id"), "name", rs.getString("name"), "type", rs.getString("unit_type")), args);
     }

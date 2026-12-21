@@ -56,7 +56,7 @@ class JpaPostgresMappingTests {
         customer.setPhone("09"+String.format("%08d", Math.floorMod(UUID.randomUUID().getLeastSignificantBits(),100000000L)));
         customer.setRole("CUSTOMER"); customer.setStatus("INACTIVE");
         customer.setCreatedAt(Instant.now()); customer.setUpdatedAt(Instant.now());
-        customer.setTotalBookings(0); customer.setRewardPoints(0L);
+        customer.setTotalBookings(0);
         entityManager.persist(customer); entityManager.flush();
         Long id=customer.getId(); entityManager.clear();
         assertInstanceOf(Customer.class,entityManager.find(User.class,id));

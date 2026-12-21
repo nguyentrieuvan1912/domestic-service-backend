@@ -23,11 +23,8 @@ public class FinanceOperationsService {
     private final com.domesticservice.finance.config.PayoutProperties payoutConfig;
     private BankAccountLookupService bankLookup;
     private WithdrawalPayoutService payouts;
-    private CustomerWalletService customerWallet;
     @org.springframework.beans.factory.annotation.Autowired
     private WithdrawalPayoutRepository withdrawalPayouts;
-    @org.springframework.beans.factory.annotation.Autowired
-    public void customerWallet(CustomerWalletService customerWallet){this.customerWallet=customerWallet;}
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     public void bankLookup(BankAccountLookupService bankLookup){this.bankLookup=bankLookup;}
     @org.springframework.beans.factory.annotation.Autowired(required=false)
@@ -226,31 +223,6 @@ public class FinanceOperationsService {
     }
 
     @Transactional
-    public Map<String, Object> verifyBank(String token, long id, Map<String, Object> b) {
-        var admin=identity.authenticate(token,"ADMIN");
-        String state = text(b, "status", 20, true);
-        if (!List.of("VERIFIED", "INACTIVE").contains(state))
-            throw bad("Chỉ được xác minh hoặc ngừng tài khoản.");
-        String note=text(b,"verificationNote",2000,"VERIFIED".equals(state));
-        if("VERIFIED".equals(state) && note.length()<8) throw bad("Ghi rõ nguồn đối chiếu số tài khoản và tên người nhận.");
-        var owners=repository.bankOwners(id);
-        if(owners.isEmpty())throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Không tìm thấy tài khoản ngân hàng.");
-        long staff=owners.getFirst();
-        balance(staff,true);
-        var rows=repository.bankForReview(id);
-        var before=rows.getFirst();long adminId=ServiceHttpClient.userId(admin);
-        if(before.get("unlinked_at")!=null)
-            throw new ResponseStatusException(HttpStatus.CONFLICT,"Nhân viên đã bỏ liên kết tài khoản này.");
-        // Repeating the same submitted decision must not create a second audit or change its timestamp.
-        if(state.equals(before.get("status")) && Objects.equals(before.get("verified_by"),adminId) && note.equals(Objects.toString(before.get("verification_note"),"")) && before.get("verified_at")!=null)
-            return Map.of("id",id,"status",state);
-        repository.insertBankReview(before,adminId,Objects.toString(admin.get("fullName"),""),state,note);
-        repository.verifyBankUpdateStaffBankAccounts(state,note,adminId,state,id);
-        repository.ensureDefaultBank(staff);
-        return Map.of("id",id,"status",state);
-    }
-
-    @Transactional
     public Map<String,Object> cancelWithdrawal(String token,long id){
         long staff=ServiceHttpClient.userId(identity.authenticate(token,"STAFF"));
         var initial=repository.reviewWithdrawalFindWithdrawals(id);
@@ -377,46 +349,10 @@ public class FinanceOperationsService {
         return repository.invoicesFindInvoices(user, "CUSTOMER".equals(user.get("role")) ? new Object[] { user.get("id") } : new Object[] {});
     }
 
-    public Map<String, Object> paymentProvider(String token, long id) {
-        return customerWallet.pay(token,id);
-    }
-
     public Map<String, Object> policy(String token) {
         identity.authenticate(token, "ADMIN");
         var rows = repository.policyFindFinanceSettings();
         return Map.of("settings", rows);
-    }
-
-    @Transactional
-    public Map<String, Object> savePolicy(String token, Map<String, Object> b) {
-        long admin = ServiceHttpClient.userId(identity.authenticate(token, "ADMIN"));
-        long percent = number(b, "platformFeePercent", 0, 100);
-        repository.savePolicyInsertFinanceSettings(percent, admin);
-        return policy(token);
-    }
-
-    @Transactional
-    public Map<String, Object> cashReceipt(String token, long id, Map<String, Object> b) {
-        identity.authenticate(token, "ADMIN");
-        if (!Boolean.TRUE.equals(b.get("cashReceived")))
-            throw bad("Cần xác nhận đã thực nhận tiền mặt.");
-        var book = booking.get("/api/v1/booking/bookings/" + id, token);
-        if (!"CASH".equals(book.get("paymentMethod")) || List.of("CANCELLED", "REFUNDED").contains(book.get("status")))
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Đơn không thuộc luồng thu tiền mặt còn hiệu lực.");
-        repository.cashReceiptLockRecords(id);
-        var old = repository.cashReceiptFindPayments(id);
-        if (!old.isEmpty())
-            return Map.of("id", old.getFirst().get("id"), "status", "PAID");
-        long amount = ((Number) book.get("totalAmount")).longValue();
-        if (amount <= 0)
-            throw bad("Đơn không có số tiền cần thu.");
-        long payment = repository.cashReceiptInsertPayments(id, book.get("customerId"), "CASH-" + UUID.randomUUID(), amount, "Admin xác nhận đã thực nhận tiền mặt.");
-        repository.cashReceiptInsertOutboxEvents(payment, json.writeValueAsString(Map.of("bookingId", id)));
-        return Map.of("id", payment, "status", "PAID");
-    }
-
-    public void syncPayment(String token, long id) {
-        booking.call("POST", "/api/v1/booking/admin/bookings/" + id + "/verify-payment", token, Map.of());
     }
 
     public Map<String, Object> paymentStatus(String token, long id) {
@@ -425,14 +361,6 @@ public class FinanceOperationsService {
         long paid = repository.paymentStatusFindPayments(Long.class, id);
         long refunded = repository.paymentStatusFindRefunds(Long.class, id);
         return Map.of("paidAmount", paid, "refundedAmount", refunded);
-    }
-
-    @SuppressWarnings("unchecked")
-    @Transactional
-    public Map<String, Object> settle(String token, long id) {
-        identity.authenticate(token, "ADMIN");
-        var book = booking.get("/api/v1/booking/bookings/" + id, token);
-        return settleBook(id, book);
     }
 
     @SuppressWarnings("unchecked")

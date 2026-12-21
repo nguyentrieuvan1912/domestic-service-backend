@@ -92,7 +92,6 @@ public class CustomerWalletService {
             return payOwned(book,id,customer);
         });
     }
-    public Map<String,Object> pay(String token,long id) { return pay(token,id,null); }
     private Map<String,Object> payOwned(Map<String,Object> book,long id,long customer) {
         if(!Boolean.TRUE.equals(book.get("pricingConfirmed")))throw conflict("Báo giá chưa được xác nhận.");
         if(!"AWAITING_PAYMENT".equals(book.get("status"))) {

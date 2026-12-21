@@ -93,6 +93,23 @@ public class BookingEventDispatcher {
                         repository.dispatchUpdateOutboxEvents2(id);
                         return;
                     }
+                    if ("RECOVERY_VOUCHER_ISSUED".equals(event.get("event_type"))) {
+                        String voucherCode = Objects.toString(payload.get("voucherCode"), "");
+                        String bookingCode = Objects.toString(b.get("booking_code"), "#" + b.get("id"));
+                        identity.internalEvent(key, Map.of(
+                            "eventKey", "recovery-voucher:" + id,
+                            "userIds", List.of(payload.get("recipientId")),
+                            "type", "SYSTEM",
+                            "title", "Tặng riêng bạn mã giảm giá 50% (đơn " + bookingCode + ")",
+                            "content", "Xin lỗi quý khách vì nhân viên gặp sự cố ở đơn " + bookingCode
+                                + ". Mã ưu đãi riêng của bạn là " + voucherCode
+                                + " — Giảm 50% (tối đa 100.000đ) cho đơn từ 300.000đ, hạn dùng 30 ngày.",
+                            "referenceId", b.get("id"),
+                            "data", Map.of("bookingId", b.get("id"), "voucherCode", voucherCode),
+                            "bookingCreated", false));
+                        repository.dispatchUpdateOutboxEvents3(id);
+                        return;
+                    }
                     String state = Objects.toString(payload.get("status"), Objects.toString(event.get("event_type"))), code = Objects.toString(b.get("booking_code"));
                     String activity = switch (state) {
                         case "STAFF_EN_ROUTE" -> "Nhân viên đang di chuyển đến địa chỉ làm việc";
@@ -147,7 +164,34 @@ public class BookingEventDispatcher {
                     }
                     boolean positionAccepted = "MATCHING".equals(state) && POSITION_ACCEPTED_REASON.equals(payload.get("reason"));
                     boolean expired = StaffResponseService.TIMEOUT_REASON.equals(payload.get("reason"));
-                    if (expired) {
+                    boolean noShowCancelled = "CANCELLED".equals(state) && "SYSTEM".equals(payload.get("actorRole"))
+                        && Objects.toString(payload.get("reason"), "").startsWith(ForgottenJobService.NO_SHOW_REASON_PREFIX);
+                    if (noShowCancelled) {
+                        long customer = ((Number) b.get("customer_id")).longValue();
+                        identity.internalEvent(key, Map.of(
+                            "eventKey", "booking:" + id + ":customer",
+                            "userIds", List.of(customer),
+                            "type", "BOOKING_CANCELLED",
+                            "title", "Đơn " + code + " đã bị hủy do nhân viên gặp sự cố",
+                            "content", "Rất xin lỗi quý khách! Đơn " + code
+                                + " đã bị hủy do nhân viên gặp sự cố. CleanMaster tặng riêng bạn mã giảm giá 50% (đơn tối thiểu 300.000đ, giảm tối đa 100.000đ) trong mục Ưu đãi.",
+                            "referenceId", b.get("id"),
+                            "data", Map.of("bookingId", b.get("id"), "reason", "STAFF_INCIDENT"),
+                            "bookingCreated", false));
+                        users.remove(customer);
+                        if (!users.isEmpty()) {
+                            identity.internalEvent(key, Map.of(
+                                "eventKey", "booking:" + id + ":staff",
+                                "userIds", users.stream().toList(),
+                                "type", "BOOKING_CANCELLED",
+                                "title", "Đơn " + code + " bị hủy & ghi nhận 1 phạt cảnh cáo",
+                                "content", "Bạn chưa bấm bắt đầu di chuyển quá 30 phút sau giờ hẹn của đơn " + code
+                                    + ". Hệ thống đã tự động hủy đơn và đánh dấu 1 phạt cảnh cáo.",
+                                "referenceId", b.get("id"),
+                                "data", Map.of("bookingId", b.get("id"), "penalty", "WARNING"),
+                                "bookingCreated", false));
+                        }
+                    } else if (expired) {
                         long customer = ((Number) b.get("customer_id")).longValue();
                         identity.internalEvent(key, Map.of("eventKey", "booking:" + id + ":customer", "userIds", List.of(customer), "type", "BOOKING_CANCELLED", "title", "Nhân viên chưa nhận đơn " + code, "content", "Nhân viên bạn chọn đang bận. Bạn có muốn chờ thêm 5 phút hoặc tìm nhân viên khác?", "referenceId", b.get("id"), "data", Map.of("bookingId", b.get("id")), "bookingCreated", false));
                         users.remove(customer);

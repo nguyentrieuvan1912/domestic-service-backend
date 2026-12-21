@@ -58,7 +58,6 @@ public class PayosPayoutClient {
         if(!id.matches("[A-Za-z0-9_-]{1,160}")) throw unavailable("Mã lệnh chi không hợp lệ.");
         return call("GET","/v1/payouts/"+id,null,null,true);
     }
-    public Map<String,Object> estimate(Map<String,Object> body) {return call("POST","/v1/payouts/estimate-credit",body,null,false);}
     private static String encode(String s) {
         return URLEncoder.encode(s,StandardCharsets.UTF_8).replace("+","%20").replace("%21","!")
             .replace("%27","'").replace("%28","(").replace("%29",")").replace("%7E","~");

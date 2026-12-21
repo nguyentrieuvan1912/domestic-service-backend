@@ -6,11 +6,9 @@ VALUES
 ON CONFLICT DO NOTHING;
 INSERT INTO booking_add_ons(id,booking_id,add_on_id,name_snapshot,quantity,unit_price,total_price)
 VALUES (1,1,1,'Demo extra cleaning',1,20000,20000) ON CONFLICT DO NOTHING;
-INSERT INTO booking_requirement_answers(id,booking_id,requirement_id,field_key,label_snapshot,answer_value)
-VALUES (1,1,1,'areaM2','Dien tich nha','60') ON CONFLICT DO NOTHING;
-INSERT INTO booking_assignments(id,booking_id,staff_id,matching_score,status,assigned_at,accepted_at) VALUES
-(1,1,3,95,'COMPLETED','2026-09-30T02:00:00Z','2026-09-30T03:00:00Z'),
-(2,3,3,92,'ASSIGNED','2026-10-05T01:00:00Z',NULL) ON CONFLICT DO NOTHING;
+INSERT INTO booking_assignments(id,booking_id,staff_id,status,accepted_at) VALUES
+(1,1,3,'COMPLETED','2026-09-30T03:00:00Z'),
+(2,3,3,'ASSIGNED',NULL) ON CONFLICT DO NOTHING;
 INSERT INTO booking_status_histories(id,booking_id,old_status,new_status,changed_by,changed_by_type,reason,changed_at) VALUES
 (1,1,'IN_PROGRESS','COMPLETED',3,'STAFF','Demo service completed','2026-10-01T03:00:00Z'),
 (2,2,'CANCELLED','REFUNDED',NULL,'SYSTEM','Demo refund completed','2026-10-01T06:00:00Z') ON CONFLICT DO NOTHING;
@@ -22,8 +20,8 @@ INSERT INTO staff_availabilities(id,staff_id,day_of_week,start_time,end_time)
 VALUES (1,3,6,'08:00','17:00') ON CONFLICT DO NOTHING;
 INSERT INTO staff_service_capabilities(id,staff_id,service_id,skill_level,experience_years,status,approved_at,approved_by,note)
 VALUES (1,3,1,'ADVANCED',2,'APPROVED','2026-09-01T00:00:00Z',1,'Demo capability') ON CONFLICT DO NOTHING;
-INSERT INTO staff_restrictions(id,staff_id,restriction_type,reason,starts_at,ends_at,status,created_by,resolved_at)
-VALUES (1,3,'WARNING','Demo resolved warning','2026-09-01T00:00:00Z','2026-09-02T00:00:00Z','REVOKED',1,'2026-09-02T00:00:00Z') ON CONFLICT DO NOTHING;
+INSERT INTO staff_restrictions(id,staff_id,restriction_type,reason,starts_at,ends_at,status,created_by)
+VALUES (1,3,'WARNING','Demo resolved warning','2026-09-01T00:00:00Z','2026-09-02T00:00:00Z','REVOKED',1) ON CONFLICT DO NOTHING;
 INSERT INTO conversations(id,booking_id,customer_id,staff_id,status)
 VALUES (1,1,2,3,'CLOSED') ON CONFLICT DO NOTHING;
 INSERT INTO messages(id,conversation_id,sender_id,sender_type,message_type,content)

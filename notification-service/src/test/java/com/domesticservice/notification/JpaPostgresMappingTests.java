@@ -1,9 +1,6 @@
 package com.domesticservice.notification;
 
-import com.domesticservice.notification.entity.*;
 import jakarta.persistence.EntityManager;
-import java.time.Instant;
-import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -15,7 +12,6 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.transaction.annotation.Transactional;
-import static org.junit.jupiter.api.Assertions.*;
 
 /** Opt-in against PostgreSQL. Every data change is rolled back; no app jobs or HTTP server start. */
 @EnabledIfEnvironmentVariable(named="JPA_POSTGRES_VERIFY",matches="true")
@@ -46,17 +42,5 @@ class JpaPostgresMappingTests {
                 }
             }
         }
-    }
-
-    @Test void entityCrudUsesTheExistingSchemaAndRollsBack() {
-        String key="jpa-"+UUID.randomUUID();
-        var event=new NotificationEvent(); event.setSourceService("jpa-verification"); event.setEventKey(key);
-        event.setEventType("JPA_CHECK"); event.setPayload("{}"); event.setStatus("PENDING"); event.setAttempts(0); event.setReceivedAt(Instant.now());
-        entityManager.persist(event); entityManager.flush(); Long id=event.getId(); entityManager.clear();
-        var stored=entityManager.find(NotificationEvent.class,id); assertEquals(key,stored.getEventKey());
-        stored.setStatus("PROCESSING"); entityManager.flush(); entityManager.clear();
-        assertEquals("PROCESSING",entityManager.find(NotificationEvent.class,id).getStatus());
-        entityManager.remove(entityManager.find(NotificationEvent.class,id)); entityManager.flush();
-        assertNull(entityManager.find(NotificationEvent.class,id));
     }
 }

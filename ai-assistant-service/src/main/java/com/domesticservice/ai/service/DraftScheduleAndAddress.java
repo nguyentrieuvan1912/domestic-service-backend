@@ -69,7 +69,7 @@ final class DraftScheduleAndAddress {
 
         if (date == null) {
             var candidateToday = LocalDateTime.of(now.toLocalDate(), time);
-            date = candidateToday.isAfter(now.plusHours(2)) ? now.toLocalDate() : now.toLocalDate().plusDays(1);
+            date = candidateToday.isAfter(now.plusHours(1)) ? now.toLocalDate() : now.toLocalDate().plusDays(1);
         }
 
         var result = LocalDateTime.of(date, time);

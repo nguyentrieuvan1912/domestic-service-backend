@@ -6,7 +6,6 @@ import java.util.*;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import tools.jackson.databind.ObjectMapper;
 import static com.domesticservice.identity.service.AccountService.error;
 import com.domesticservice.identity.repository.CustomerDataSqlRepository;
 
@@ -16,11 +15,8 @@ public class CustomerDataService {
 
     private final CustomerDataSqlRepository repository;
 
-    private final ObjectMapper json;
-
-    public CustomerDataService(CustomerDataSqlRepository repository, ObjectMapper json) {
+    public CustomerDataService(CustomerDataSqlRepository repository) {
         this.repository = repository;
-        this.json = json;
     }
 
     private void customer(User user) {

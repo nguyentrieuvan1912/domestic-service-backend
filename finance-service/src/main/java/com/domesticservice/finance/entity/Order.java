@@ -41,9 +41,6 @@ public class Order {
     @Column(name = "add_on_amount", nullable = false)
     private Long addOnAmount;
 
-    @Column(name = "extra_cost", nullable = false)
-    private Long extraCost;
-
     @Column(name = "discount_amount", nullable = false)
     private Long discountAmount;
 

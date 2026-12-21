@@ -32,9 +32,6 @@ public class OrderDetail {
     @Column(name = "item_type", nullable = false, length = 20)
     private String itemType;
 
-    @Column(name = "reference_id", nullable = true)
-    private Long referenceId;
-
     @Column(name = "item_name", nullable = false, length = 160)
     private String itemName;
 

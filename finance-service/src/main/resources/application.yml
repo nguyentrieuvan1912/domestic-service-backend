@@ -62,9 +62,5 @@ management:
 clients:
   identity:
     base-url: ${IDENTITY_SERVICE_URL:http://localhost:8081}
-  catalog:
-    base-url: ${CATALOG_SERVICE_URL:http://localhost:8082}
   booking:
     base-url: ${BOOKING_SERVICE_URL:http://localhost:8083}
-  finance:
-    base-url: ${FINANCE_SERVICE_URL:http://localhost:8084}

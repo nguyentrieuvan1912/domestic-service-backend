@@ -301,6 +301,15 @@ public class BookingWorkflowService {
         value.put("customerAvatar", "");
         value.put("address", a.get("accepted_at") == null ? BookingOperationsService.location(address) : StaffJobPresentation.address(address));
         value.put("district", BookingOperationsService.location(address));
+        Double customerLat = ArrivalGpsPolicy.readCoordinate(address, "latitude", "lat");
+        Double customerLng = ArrivalGpsPolicy.readCoordinate(address, "longitude", "lng");
+        if (customerLat != null && customerLng != null && !Double.isNaN(customerLat) && !Double.isNaN(customerLng)) {
+            value.put("customerLatitude", customerLat);
+            value.put("customerLongitude", customerLng);
+        }
+        value.put("arrivalRadiusMeters", (int) ArrivalGpsPolicy.MAX_ARRIVAL_RADIUS_METERS);
+        value.put("departureUnlockAt", DepartureWindowPolicy.unlockAt(((Timestamp) b.get("starts_at")).toInstant()).toString());
+        value.put("serverNow", Instant.now().toString());
         value.put("date", ((Timestamp) b.get("starts_at")).toInstant().atZone(ZONE).toLocalDate().toString());
         value.put("timeSlot", ((Timestamp) b.get("starts_at")).toInstant().atZone(ZONE).toLocalTime() + " - " + ((Timestamp) b.get("ends_at")).toInstant().atZone(ZONE).toLocalTime());
         value.put("startsAt", instant(b.get("starts_at")));
@@ -426,10 +435,19 @@ public class BookingWorkflowService {
             if (finance != null) finance.reserve(id, staff);
             repository.confirmCashCollection(((Number)a.get("id")).longValue());
         }
-        if(next.equals("EN_ROUTE") && discipline!=null)discipline.checkDeparture(b);
+        if (next.equals("EN_ROUTE")) {
+            DepartureWindowPolicy.validateEarlyUnlock(((Timestamp) b.get("starts_at")).toInstant(), Instant.now());
+            if (discipline != null) discipline.checkDeparture(b);
+        }
+        Optional<Double> arrivalDistance = next.equals("IN_PROGRESS")
+            ? ArrivalGpsPolicy.verify(ops.object(b.get("address_snapshot")), body)
+            : Optional.empty();
         String assignmentState = next.equals("COMPLETED") ? "COMPLETED" : next.equals("CANCELLED") ? "CANCELLED" : "ACCEPTED";
         repository.progressUpdateBookingAssignments(next, assignmentState, a.get("id"));
-        if(discipline!=null)discipline.record(id,((Number)a.get("id")).longValue(),staff,next,"STAFF", next.equals("EN_ROUTE")?"Bắt đầu di chuyển tới nhà khách":next.equals("IN_PROGRESS")?"Đã đến nơi gặp gia chủ và bắt đầu dịch vụ":next.equals("COMPLETED")?"Đã hoàn thành, gửi đủ minh chứng nghiệm thu":"Nhân viên hủy ca");
+        String arrivedNote = arrivalDistance
+            .map(d -> "Đã đến nơi gặp gia chủ và bắt đầu dịch vụ (GPS cách " + Math.round(d) + "m)")
+            .orElse("Đã đến nơi gặp gia chủ và bắt đầu dịch vụ");
+        if(discipline!=null)discipline.record(id,((Number)a.get("id")).longValue(),staff,next,"STAFF", next.equals("EN_ROUTE")?"Bắt đầu di chuyển tới nhà khách":next.equals("IN_PROGRESS")?arrivedNote:next.equals("COMPLETED")?"Đã hoàn thành, gửi đủ minh chứng nghiệm thu":"Nhân viên hủy ca");
         if ("EN_ROUTE".equals(next))
             repository.transitionInsertOutboxEvents(id, "STAFF_EN_ROUTE",
                 json.writeValueAsString(Map.of("recipientId", b.get("customer_id"))));
@@ -674,9 +692,5 @@ public class BookingWorkflowService {
             r.put("images", complaintMedia.presentImages(r.get("images")));
             return r;
         }).toList();
-    }
-
-    public List<Map<String, Object>> publicReviewStats() {
-        return repository.publicReviewStatsCountReviews();
     }
 }

@@ -13,10 +13,6 @@ public class CommunitySqlRepository {
         this.db = db;
     }
 
-    private long insert(String sql, Object... values) {
-        return db.insert(sql, values);
-    }
-
     public <T> T visibleExistsCommunityPosts(Class<T> type, Object... args) {
         return db.queryForObject("SELECT EXISTS(SELECT 1 FROM community_posts WHERE id=? AND (status='PUBLISHED' OR user_id=? OR ?))", type, args);
     }
@@ -49,7 +45,6 @@ public class CommunitySqlRepository {
     public long createPost(long user,String content,String status,String media,String key,String hash){return db.insert("INSERT INTO community_posts(user_id,content,status,media_urls,request_key,request_hash) VALUES (?,?,?,CAST(? AS jsonb),?,?)",user,content,status,media,key,hash);}
     public Map<String,Object> existingComment(long user,String key){var rows=db.queryForList("SELECT id,post_id,parent_id,content,media_urls::text AS media FROM community_comments WHERE user_id=? AND request_key=?",user,key);return rows.isEmpty()?null:rows.getFirst();}
     public long comment(long post,long user,String content,Long parent,String key,String media){return db.insert("INSERT INTO community_comments(post_id,user_id,content,parent_id,request_key,media_urls) VALUES (?,?,?,?,?,CAST(? AS jsonb))",post,user,content,parent,key,media);}
-    public boolean commentExists(long post,long comment){return db.queryForObject("SELECT EXISTS(SELECT 1 FROM community_comments WHERE post_id=? AND id=? AND deleted_at IS NULL)",Boolean.class,post,comment);}
     public void reaction(long post,long user,String reaction){
         if(reaction==null)db.update("DELETE FROM community_likes WHERE post_id=? AND user_id=?",post,user);
         else db.update("INSERT INTO community_likes(post_id,user_id,reaction) VALUES (?,?,?) ON CONFLICT(post_id,user_id) DO UPDATE SET reaction=excluded.reaction",post,user,reaction);
@@ -57,30 +52,6 @@ public class CommunitySqlRepository {
     public void commentReaction(long comment,long user,String reaction){
         if(reaction==null)db.update("DELETE FROM community_comment_reactions WHERE comment_id=? AND user_id=?",comment,user);
         else db.update("INSERT INTO community_comment_reactions(comment_id,user_id,reaction) VALUES (?,?,?) ON CONFLICT(comment_id,user_id) DO UPDATE SET reaction=excluded.reaction",comment,user,reaction);
-    }
-
-    public List<Map<String, Object>> postsFindCommunityComments(Object... args) {
-        return db.queryForList("SELECT c.id,c.content,u.full_name AS author,c.created_at AS \"createdAt\" FROM community_comments c JOIN users u ON u.id=c.user_id WHERE c.post_id=? ORDER BY c.id LIMIT 200", args);
-    }
-
-    public <T> T createFindCommunityPosts(Class<T> type, Object... args) {
-        return db.queryForObject("INSERT INTO community_posts(user_id,content,status) VALUES (?,?,?) RETURNING id", type, args);
-    }
-
-    public <T> T commentFindCommunityComments(Class<T> type, Object... args) {
-        return db.queryForObject("INSERT INTO community_comments(post_id,user_id,content) VALUES (?,?,?) RETURNING id", type, args);
-    }
-
-    public int likeInsertCommunityLikes(Object... args) {
-        return db.update("INSERT INTO community_likes(post_id,user_id) VALUES (?,?) ON CONFLICT DO NOTHING", args);
-    }
-
-    public int likeDeleteCommunityLikes(Object... args) {
-        return db.update("DELETE FROM community_likes WHERE post_id=? AND user_id=?", args);
-    }
-
-    public <T> T likeCountCommunityLikes(Class<T> type, Object... args) {
-        return db.queryForObject("SELECT count(*) FROM community_likes WHERE post_id=?", type, args);
     }
 
     public int moderateUpdateCommunityPosts(Object... args) {

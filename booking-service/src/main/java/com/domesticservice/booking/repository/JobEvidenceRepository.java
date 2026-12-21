@@ -14,13 +14,11 @@ public class JobEvidenceRepository {
  public boolean duplicate(long id,long staff,String hash){return db.queryForObject("SELECT EXISTS(SELECT 1 FROM booking_job_evidence WHERE booking_id=? AND staff_id=? AND sha256=? AND removed_at IS NULL)",Boolean.class,id,staff,hash);}
  public long count(long assignment){return db.queryForObject("SELECT count(*) FROM booking_job_evidence WHERE assignment_id=? AND removed_at IS NULL",Long.class,assignment);}
  public long count(long assignment,String stage){return db.queryForObject("SELECT count(*) FROM booking_job_evidence WHERE assignment_id=? AND stage=? AND removed_at IS NULL",Long.class,assignment,stage);}
- public boolean complete(long assignment){return db.queryForObject("SELECT count(DISTINCT stage)=2 FROM booking_job_evidence WHERE assignment_id=? AND removed_at IS NULL",Boolean.class,assignment);}
  public Map<String,Object> conversation(long id,long staff){return db.queryForMap("SELECT * FROM conversations WHERE booking_id=? AND staff_id=? FOR UPDATE",id,staff);}
  public long message(long conversation,long staff,String content,String preview,String key){
   db.update("UPDATE conversations SET customer_trashed_at=NULL,customer_deleted_at=NULL WHERE id=?",conversation);
   return db.insert("INSERT INTO messages(conversation_id,sender_id,sender_type,message_type,content,media_url,client_key) VALUES (?,?,'STAFF','IMAGE',?,?,?)",conversation,staff,content,preview,"evidence:"+key);
  }
- public long save(long id,long assignment,long staff,String stage,String key,String mime,byte[] image,byte[] thumbnail,String hash,int width,int height,long message){return db.insert("INSERT INTO booking_job_evidence(booking_id,assignment_id,staff_id,stage,request_key,mime_type,image_data,thumbnail_data,sha256,width,height,message_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",id,assignment,staff,stage,key,mime,image,thumbnail,hash,width,height,message);}
  public void audit(long booking,long staff,String state,long evidence,String stage,String payload){
   db.insert("INSERT INTO booking_status_histories(booking_id,old_status,new_status,changed_by,changed_by_type,reason) VALUES (?,?,?,?,'STAFF',?)",booking,state,state,staff,"Đã gửi minh chứng "+("BEFORE".equals(stage)?"trước":"sau")+" thực hiện dịch vụ #"+evidence);
   db.insert("INSERT INTO outbox_events(aggregate_type,aggregate_id,event_type,payload) VALUES ('BOOKING',?,'CHAT_MESSAGE',CAST(? AS jsonb))",booking,payload);

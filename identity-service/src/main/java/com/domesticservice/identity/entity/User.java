@@ -91,8 +91,4 @@ public class User {
     @OneToMany(mappedBy = "user", fetch = FetchType.LAZY)
     @Setter(AccessLevel.NONE)
     private Set<Notification> notificationsByUser = new LinkedHashSet<>();
-
-    @OneToMany(mappedBy = "user", fetch = FetchType.LAZY)
-    @Setter(AccessLevel.NONE)
-    private Set<RefreshToken> refreshTokensByUser = new LinkedHashSet<>();
 }

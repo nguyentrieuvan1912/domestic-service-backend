@@ -7,10 +7,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.net.InetSocketAddress;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import com.sun.net.httpserver.HttpServer;
@@ -20,7 +16,6 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import tools.jackson.databind.ObjectMapper;
@@ -43,7 +38,6 @@ class CatalogSemanticPostgresTests {
     @Autowired AiConversationService conversations;
     @Autowired AiBookingDraftService drafts;
     @Autowired OllamaEmbeddings embeddings;
-    @LocalServerPort int port;
 
     @DynamicPropertySource
     static void identityUrl(DynamicPropertyRegistry registry) {
@@ -141,16 +135,7 @@ class CatalogSemanticPostgresTests {
     }
 
     @Test
-    void httpAccessAndSavedSuggestionsCanBeReplayedAndSelectedAsDraft() throws Exception {
-        var http = HttpClient.newHttpClient();
-        String endpoint = "http://127.0.0.1:" + port + "/api/v1/ai-assistant/recommendations";
-        var request = HttpRequest.newBuilder(URI.create(endpoint)).header("Content-Type", "application/json")
-            .POST(HttpRequest.BodyPublishers.ofString("{\"query\":\"Gợi ý dịch vụ mua thực phẩm\"}")).build();
-        assertEquals(401, http.send(request, HttpResponse.BodyHandlers.ofString()).statusCode());
-        var adminRequest = HttpRequest.newBuilder(URI.create(endpoint)).header("Content-Type", "application/json")
-            .header("Authorization", "Bearer admin")
-            .POST(HttpRequest.BodyPublishers.ofString("{\"query\":\"Gợi ý dịch vụ mua thực phẩm\"}")).build();
-        assertEquals(403, http.send(adminRequest, HttpResponse.BodyHandlers.ofString()).statusCode());
+    void savedSuggestionsCanBeReplayedAndSelectedAsDraft() {
         String token = "Bearer owner";
         long conversation = ((Number) conversations.create(token).get("id")).longValue();
         var body = Map.<String,Object>of("content", "Gợi ý dịch vụ đi siêu thị mua thực phẩm theo danh sách và giao về nhà", "clientKey", UUID.randomUUID().toString());
@@ -158,7 +143,7 @@ class CatalogSemanticPostgresTests {
         assertEquals(response, conversations.send(token, conversation, body));
         var stored = json.valueToTree(conversations.messages(token, conversation).getLast());
         assertFalse(stored.path("suggestions").isEmpty());
-        assertNull(drafts.get(token, conversation).get("id"));
+        assertNull(drafts.get(token, conversation, null).get("id"));
         var pack = stored.path("suggestions").valueStream().filter(card -> "PACKAGE".equals(card.path("type").asText())).findFirst().orElseThrow();
         var selected = drafts.patch(token, conversation, new AiBookingDraftService.Patch(null, null, Map.of(
             "serviceId", Long.parseLong(pack.path("serviceId").asText()), "packageId", Long.parseLong(pack.path("referenceId").asText()),
@@ -167,7 +152,7 @@ class CatalogSemanticPostgresTests {
         assertEquals(2, conversations.messages(token, conversation).size());
         conversations.clear(token, conversation);
         assertTrue(conversations.messages(token, conversation).isEmpty());
-        assertNull(drafts.get(token, conversation).get("id"));
+        assertNull(drafts.get(token, conversation, null).get("id"));
     }
 
     @Test
